@@ -94,3 +94,14 @@ def test_naps_activation_summary_keeps_per_branch_step_deltas():
     summary = module.activation_summary(trajectory)
     assert summary["mean"].shape == (4, 2, 4)
     assert summary["step_delta_rms"].shape == (3, 2, 4)
+
+
+
+def test_naps_branch_parameters_follow_the_owning_model_device():
+    from architecture.model import ModelConfig, NOLFieldNetwork
+    model = NOLFieldNetwork(
+        ModelConfig(dim=16, n_layers=1, max_seq_len=8, local_kernels=(3, 5, 9))
+    ).to("meta")
+    naps = model.make_naps(steps=1, branches=2)
+    assert naps.branch_codes.device.type == "meta"
+    assert naps._shared_transition is model.layers[0]
