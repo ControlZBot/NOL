@@ -117,3 +117,21 @@ def test_kaggle_runner_waits_for_and_verifies_exact_source_bundle():
     assert "EXPECTED_SOURCE_SHA = 'LOCAL_SOURCE_SHA'" in code
     assert "Mounted NOL source bundle SHA mismatch" in code
     assert "BUILD_INFO.json" in code
+
+
+def test_procedural_gpu_config_uses_conservative_lr_and_matching_fallback():
+    config = yaml.safe_load((ROOT / "configs" / "procedural_gpu.yaml").read_text(encoding="utf-8"))
+    assert config["optimizer"]["lr"] == 0.00003
+    assert config["training"]["warmup_steps"] == 30
+
+    notebook = json.loads((ROOT / "notebooks" / "kaggle_train.ipynb").read_text(encoding="utf-8"))
+    code = "\\n".join(
+        "".join(cell.get("source", []))
+        for cell in notebook["cells"]
+        if cell.get("cell_type") == "code"
+    )
+    fallback_start = code.index("if RUN_MODE == 'procedural':")
+    fallback_end = code.index("elif RUN_MODE == 'smoke':", fallback_start)
+    fallback = code[fallback_start:fallback_end]
+    assert "lr: 0.00003" in fallback
+    assert "warmup_steps: 30" in fallback
