@@ -291,3 +291,45 @@ def test_procedural_dataset_rejects_duplicate_contexts_within_a_split(tmp_path):
     )
     with pytest.raises(ValueError, match="duplicate procedural context"):
         ProceduralNegativeDataset(tmp_path, "train")
+
+
+def test_ncfn_negative_only_loss_reaches_every_core_field_path(tmp_path):
+    from architecture.model import ModelConfig, NOLFieldNetwork
+    from objectives.set_mass import sparse_negative_set_log_odds_loss
+
+    write_dataset(tmp_path, seed=71, per_rule=2)
+    dataset = ProceduralNegativeDataset(tmp_path, "train")
+    batch = [dataset[i] for i in range(4)]
+    tokens = torch.stack([row[0] for row in batch])
+    ids = torch.stack([row[1] for row in batch])
+    mask = torch.stack([row[2] for row in batch])
+    config = ModelConfig(
+        vocab_size=257, output_vocab_size=256, dim=32, n_layers=2,
+        ffn_mult=2, max_seq_len=27, local_kernels=(3, 5, 9),
+        memory_eps=1e-5, dropout=0.0, tie_embeddings=True,
+        checkpoint_layers=False, use_local_field=True,
+        use_prefix_memory=True, use_inhibitory_stream=True,
+        use_unified_constraint_field=True,
+    )
+    model = NOLFieldNetwork(config)
+    logits = model(tokens)
+    loss = sparse_negative_set_log_odds_loss(
+        logits, ids, mask, mass_budget=0.01
+    ).loss
+    assert torch.isfinite(loss) and loss.item() > 0
+    loss.backward()
+
+    required = {
+        "embedding": model.token_embedding.weight,
+        "local_field": model.layers[0].local_field.filters[0].weight,
+        "prefix_memory": model.layers[0].memory.write.weight,
+        "inhibitory_stream": model.layers[0].inhibitory.proposal.weight,
+        "unified_constraint_field": model.layers[0].constraint_field.encode.weight,
+        "field_projection": model.layers[0].field_projection.weight,
+        "feed_forward": model.layers[0].ff_gate.weight,
+        "final_norm": model.final_norm.weight,
+    }
+    for name, parameter in required.items():
+        assert parameter.grad is not None, f"missing gradient for {name}"
+        assert torch.isfinite(parameter.grad).all(), f"non-finite gradient for {name}"
+        assert parameter.grad.norm().item() > 0, f"zero gradient for {name}"
