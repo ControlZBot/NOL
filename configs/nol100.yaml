@@ -42,6 +42,9 @@ training:
   constraint_curriculum:
     enabled: true
     initial_fraction: 0.25
+  gradient_geometry:
+    enabled: true
+    chunks: 16
   adaptive_negative_pressure:
     enabled: true
     min_weight: 0.5
