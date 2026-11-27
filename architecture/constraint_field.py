@@ -57,6 +57,7 @@ class UnifiedConstraintField(nn.Module):
         self.prediction = nn.Linear(self.field_dim, self.field_dim, bias=False)
         self.consolidation = nn.Linear(self.field_dim, self.field_dim, bias=False)
         self.competition_logits = nn.Linear(self.field_dim, self.groups, bias=True)
+        self.competition_features = nn.Linear(self.field_dim, self.field_dim * self.groups, bias=False)
         self.output = nn.Linear(self.field_dim, dim, bias=False)
         self.pressure = nn.Linear(self.field_dim, self.field_dim, bias=False)
         self.resonance_scale = nn.Parameter(torch.tensor(0.1))
@@ -97,7 +98,10 @@ class UnifiedConstraintField(nn.Module):
 
         # Learned feature-group competition.
         gates = torch.softmax(self.competition_logits(z), dim=-1)
-        competitive = sum(active * gates[..., i:i + 1] for i in range(self.groups)) * self.groups
+        group_features = self.competition_features(active).view(
+            active.shape[0], active.shape[1], self.groups, self.field_dim
+        )
+        competitive = (group_features * gates.unsqueeze(-1)).sum(dim=2)
 
         # Context-adaptive pressure changes the influence of this auxiliary field.
         pressure = torch.sigmoid(self.pressure(z) + conflict)
