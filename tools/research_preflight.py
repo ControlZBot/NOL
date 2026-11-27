@@ -75,7 +75,7 @@ def assess_preflight(config, dataset_audit, profile_report, config_sha256,
             profile_report.get("mean_optimizer_step_seconds") * planned_steps / 3600
             if isinstance(profile_report.get("mean_optimizer_step_seconds"), (int, float)) else None
         ),
-        "runtime_estimate_scope": "Optimizer compute only. Excludes validation, checkpoint serialization, data loading, startup, interruptions, and accelerator-session limits.",
+        "runtime_estimate_scope": "Optimizer compute only. Excludes validation, checkpoint serialization, data loading, curriculum setup, adaptive-pressure and gradient-geometry overhead, startup, interruptions, and accelerator-session limits.",
         "note": "GO means software, provenance, and target-GPU preflight checks passed. It is not evidence of learned capability. The compute-hours figure is a lower-bound estimate, not an end-to-end wall-clock forecast.",
     }
 
