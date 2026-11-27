@@ -68,3 +68,29 @@ def test_unmasked_special_targets_outside_output_vocab_are_ignored():
     loss.backward()
     assert diagnostics["negative_count"] == 1
     assert torch.isfinite(logits.grad).all()
+
+
+def test_adaptive_negative_pressure_weights_only_forbidden_positions():
+    from objectives.negative import adaptive_negative_pressure_weights
+    logits = torch.tensor([[[4.0, 0.0, 0.0], [0.0, 4.0, 0.0]]])
+    targets = torch.tensor([[0, 1]])
+    mask = torch.tensor([[True, False]])
+    weights = adaptive_negative_pressure_weights(logits, targets, mask)
+    assert weights.shape == mask.shape
+    assert weights[0, 0].item() == 1.0
+    assert weights[0, 1].item() == 1.0
+    assert not weights.requires_grad
+
+
+def test_weighted_negative_margin_remains_negative_only():
+    from objectives.negative import masked_log_probability_margin_loss
+    logits = torch.randn(1, 3, 5, requires_grad=True)
+    targets = torch.tensor([[1, 2, 3]])
+    mask = torch.tensor([[True, False, True]])
+    weights = torch.tensor([[2.0, 1.0, 0.5]])
+    loss, _ = masked_log_probability_margin_loss(
+        logits, targets, mask, margin=0.1, position_weights=weights
+    )
+    loss.backward()
+    assert torch.count_nonzero(logits.grad[0, 1]).item() == 0
+    assert torch.isfinite(logits.grad).all()
