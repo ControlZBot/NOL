@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 from contextlib import contextmanager
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +14,7 @@ from torch.utils.data import Dataset, DataLoader
 
 from architecture.model import ModelConfig, NOLFieldNetwork
 from data.procedural_constraints import TransitionRules, verify_negative_labels
+from data.audit import sha256_file
 from objectives.set_mass import sparse_negative_set_mass_loss
 from training.amp import make_grad_scaler
 from training.checkpoint import save_checkpoint, load_checkpoint
@@ -57,6 +59,7 @@ class ProceduralNegativeDataset(Dataset):
             raise FileNotFoundError(f"missing procedural training metadata: {metadata_path.name}")
         records = [json.loads(line) for line in metadata_path.read_text(encoding="utf-8").splitlines() if line.strip()]
         self.legal_class_ids = []
+        self.rule_signatures = set()
         if len(records) != len(self.tokens):
             raise ValueError(f"procedural metadata row count mismatch in {split}")
         for index, record in enumerate(records):
@@ -103,6 +106,12 @@ class ProceduralNegativeDataset(Dataset):
             ):
                 raise ValueError(f"procedural context goal is outside the task alphabet in {split} row {index}")
             forbidden_states = [value - ord("A") for value in actual]
+            expected_forbidden_states = [
+                state for state in range(rules.state_count)
+                if not rules.allows(source_state, state)
+            ]
+            if sorted(forbidden_states) != expected_forbidden_states:
+                raise ValueError(f"procedural forbidden set is incomplete or rule-invalid in {split} row {index}")
             if not verify_negative_labels(rules, source_state, forbidden_states):
                 raise ValueError(f"procedural negative label violates no rule in {split} row {index}")
             expected_hash = hashlib.sha256(
@@ -110,6 +119,7 @@ class ProceduralNegativeDataset(Dataset):
             ).hexdigest()
             if record.get("rule_sha256") != expected_hash:
                 raise ValueError(f"procedural rule hash mismatch in {split} row {index}")
+            self.rule_signatures.add(expected_hash)
             if any(value < ord("A") or value >= ord("A") + rules.state_count for value in actual):
                 raise ValueError(f"procedural forbidden symbol outside state alphabet in {split} row {index}")
             self.legal_class_ids.append(tuple(
@@ -204,6 +214,15 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     train_data = ProceduralNegativeDataset(data_root, "train")
     validation = ProceduralNegativeDataset(data_root, "validation")
     test = ProceduralNegativeDataset(data_root, "test")
+    datasets = {"train": train_data, "validation": validation, "test": test}
+    for split, dataset in datasets.items():
+        declared = manifest.get("splits", {}).get(split)
+        if declared is None or int(declared.get("samples", -1)) != len(dataset):
+            raise ValueError(f"procedural manifest sample count mismatch in {split}")
+    for left, right in (("train", "validation"), ("train", "test"), ("validation", "test")):
+        overlap = datasets[left].rule_signatures & datasets[right].rule_signatures
+        if overlap:
+            raise ValueError(f"procedural rule-signature leakage between {left} and {right}")
     sequence_length = int(train_data.tokens.shape[1] - 1)
     if model_config.max_seq_len != sequence_length:
         raise ValueError(f"model max_seq_len={model_config.max_seq_len} but data length={sequence_length}")
@@ -220,6 +239,16 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     generator = torch.Generator().manual_seed(seed + 101)
     sampler = StatefulRandomSampler(train_data, generator=generator)
     batch_size = int(training.get("batch_size", 2))
+    accumulation = int(training.get("grad_accum", 1))
+    max_steps = int(training["max_steps"])
+    grad_clip = float(training.get("grad_clip", 1.0))
+    learning_rate = float(optimizer_config["lr"])
+    if batch_size < 1 or accumulation < 1 or max_steps < 1:
+        raise ValueError("batch_size, grad_accum, and max_steps must be positive")
+    if not math.isfinite(grad_clip) or grad_clip <= 0:
+        raise ValueError("grad_clip must be finite and positive")
+    if not math.isfinite(learning_rate) or learning_rate <= 0:
+        raise ValueError("optimizer learning rate must be finite and positive")
     loader = DataLoader(train_data, batch_size=batch_size, sampler=sampler, num_workers=0)
     optimizer = torch.optim.AdamW(
         model.parameters(),
@@ -234,9 +263,22 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     if objective.get("name", "negative_set_mass") != "negative_set_mass":
         raise ValueError("procedural_sparse currently supports only negative_set_mass")
     mass_budget = float(objective.get("mass_budget", 0.01))
+    if not math.isfinite(mass_budget) or not 0.0 < mass_budget < 1.0:
+        raise ValueError("mass_budget must be finite and between 0 and 1")
     manifest_hash = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+    dataset_file_hashes = {
+        f"{split}/{filename}": sha256_file(data_root / filename)
+        for split in ("train", "validation", "test")
+        for filename in (
+            f"tokens_{split}.npy",
+            f"negative_class_ids_{split}.npy",
+            f"negative_id_mask_{split}.npy",
+            f"constraints_{split}.jsonl",
+        )
+    }
     data_contract = {
         "manifest_sha256": manifest_hash,
+        "dataset_file_sha256": dataset_file_hashes,
         "train_samples": len(train_data),
         "validation_samples": len(validation),
         "test_samples": len(test),
@@ -265,14 +307,11 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 retained.append(line)
         metrics_path.write_text("\n".join(retained) + ("\n" if retained else ""), encoding="utf-8")
 
-    max_steps = int(training["max_steps"])
-    if max_steps < 1:
-        raise ValueError("max_steps must be positive")
     if start_step > max_steps:
         raise ValueError(
             f"checkpoint resumes at step {start_step}, beyond configured max_steps={max_steps}"
         )
-    accumulation = max(1, int(training.get("grad_accum", 1)))
+    accumulation = int(training.get("grad_accum", 1))
     warmup = max(0, int(training.get("warmup_steps", 0)))
     eval_every = int(training.get("eval_every", 0))
     iterator = create_iterator_preserving_rng(loader)
@@ -285,7 +324,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 except StopIteration:
                     iterator = create_iterator_preserving_rng(loader)
                     micro_batches.append(next(iterator))
-            lr = float(optimizer_config["lr"])
+            lr = learning_rate
             if warmup:
                 lr *= min(1.0, (step + 1) / warmup)
             for group in optimizer.param_groups:
@@ -306,7 +345,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 losses.append(float(stats.loss.detach()))
             scaler.unscale_(optimizer)
             grad_norm = torch.nn.utils.clip_grad_norm_(
-                model.parameters(), float(training.get("grad_clip", 1.0))
+                model.parameters(), grad_clip
             )
             if not torch.isfinite(torch.as_tensor(grad_norm)):
                 optimizer.zero_grad(set_to_none=True)
