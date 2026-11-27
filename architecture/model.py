@@ -289,12 +289,13 @@ class NOLFieldNetwork(nn.Module):
         self.eval()
         try:
             x = self.token_embedding(input_ids)
-            baseline_states = []
             for layer in self.layers:
                 x = layer(x)
-                baseline_states.append(x)
             baseline = self.final_norm(x)
-            baseline_logits = self.forward(input_ids)
+            baseline_logits = (
+                F.linear(baseline, self.token_embedding.weight[:self.cfg.output_vocab_size])
+                if self.readout is None else self.readout(baseline)
+            )
 
             x = self.token_embedding(input_ids)
             for index, layer in enumerate(self.layers):
@@ -344,7 +345,13 @@ class NOLFieldNetwork(nn.Module):
         self.eval()
         try:
             baseline_features = self.forward_features(input_ids).float()
-            baseline_logits = self.forward(input_ids).float()
+            baseline_logits = (
+                F.linear(
+                    baseline_features,
+                    self.token_embedding.weight[:self.cfg.output_vocab_size].float(),
+                )
+                if self.readout is None else self.readout(baseline_features).float()
+            )
             baseline_log_probs = baseline_logits.log_softmax(dim=-1)
             rows = []
             for target_layer in range(self.cfg.n_layers):
