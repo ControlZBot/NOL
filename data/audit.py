@@ -168,9 +168,18 @@ def audit_dataset(root, *, min_source_documents=3, require_all_splits=True, requ
         if declared_families and not families <= declared_families:
             raise ValueError(f"observed corruption family missing from split declaration in {split}")
         declared_counts = summary.get("family_counts", {})
-        actual_counts = {name: sum(row["corruption_family"] == name for row in metadata) for name in families}
-        if declared_counts and any(int(declared_counts.get(name, 0)) != count for name, count in actual_counts.items()):
-            raise ValueError(f"corruption family count mismatch in {split}")
+        actual_counts = {
+            name: sum(row["corruption_family"] == name for row in metadata)
+            for name in known_families
+        }
+        if declared_counts:
+            unknown_count_families = set(declared_counts) - known_families
+            if unknown_count_families:
+                raise ValueError(
+                    f"unknown declared corruption families in {split}: {sorted(unknown_count_families)}"
+                )
+            if any(int(declared_counts.get(name, 0)) != count for name, count in actual_counts.items()):
+                raise ValueError(f"corruption family count mismatch in {split}")
         if split == "train" and not families <= EXPECTED_TRAIN:
             raise ValueError(f"unexpected training corruption family: {families - EXPECTED_TRAIN}")
         if split == "validation_ood" and not families <= EXPECTED_OOD:
