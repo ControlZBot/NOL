@@ -76,23 +76,29 @@ def _score_contexts(model, contexts, targets, batch_size=8, device=None):
     if not contexts:
         raise ValueError("contexts must not be empty")
     device = device or next(model.parameters()).device
+    if batch_size < 1:
+        raise ValueError("batch_size must be positive")
     scores = []
+    was_training = model.training
     model.eval()
-    for start in range(0, len(contexts), batch_size):
-        ctx_batch = contexts[start:start + batch_size]
-        target_batch = targets[start:start + batch_size]
-        lengths = [len(context) for context in ctx_batch]
-        width = max(lengths)
-        ids = torch.full((len(ctx_batch), width), RIGHT_PAD_BYTE, dtype=torch.long, device=device)
-        for row, context in enumerate(ctx_batch):
-            ids[row, :len(context)] = torch.tensor(context, dtype=torch.long, device=device)
-        logits = model(ids).float()
-        log_probs = F.log_softmax(logits, dim=-1)
-        rows = torch.arange(len(ctx_batch), device=device)
-        positions = torch.tensor(lengths, device=device) - 1
-        target_ids = torch.tensor(target_batch, dtype=torch.long, device=device)
-        scores.extend(log_probs[rows, positions, target_ids].cpu().tolist())
-    return scores
+    try:
+        for start in range(0, len(contexts), batch_size):
+            ctx_batch = contexts[start:start + batch_size]
+            target_batch = targets[start:start + batch_size]
+            lengths = [len(context) for context in ctx_batch]
+            width = max(lengths)
+            ids = torch.full((len(ctx_batch), width), RIGHT_PAD_BYTE, dtype=torch.long, device=device)
+            for row, context in enumerate(ctx_batch):
+                ids[row, :len(context)] = torch.tensor(context, dtype=torch.long, device=device)
+            logits = model(ids).float()
+            log_probs = F.log_softmax(logits, dim=-1)
+            rows = torch.arange(len(ctx_batch), device=device)
+            positions = torch.tensor(lengths, device=device) - 1
+            target_ids = torch.tensor(target_batch, dtype=torch.long, device=device)
+            scores.extend(log_probs[rows, positions, target_ids].cpu().tolist())
+        return scores
+    finally:
+        model.train(was_training)
 
 
 @torch.no_grad()
