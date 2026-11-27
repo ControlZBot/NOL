@@ -1,0 +1,53 @@
+"""Static contracts for the Kaggle notebook and controlled runner workflow."""
+import json
+from pathlib import Path
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_kaggle_notebook_code_cells_compile():
+    notebook = json.loads((ROOT / "notebooks" / "kaggle_train.ipynb").read_text(encoding="utf-8"))
+    assert notebook["nbformat"] == 4
+    for index, cell in enumerate(notebook["cells"]):
+        if cell.get("cell_type") == "code":
+            compile("".join(cell.get("source", [])), f"kaggle_train.ipynb:cell-{index}", "exec")
+
+
+def test_reviewed_data_smoke_profiles_target_and_runs_small_trainer():
+    notebook = json.loads((ROOT / "notebooks" / "kaggle_train.ipynb").read_text(encoding="utf-8"))
+    code = "\n".join(
+        "".join(cell.get("source", []))
+        for cell in notebook["cells"]
+        if cell.get("cell_type") == "code"
+    )
+    assert "elif RUN_MODE == 'smoke':" in code
+    assert "'configs/nol100.yaml'" in code
+    assert "'--require_cuda'" in code
+    assert "'--require_source_provenance'" in code
+    assert "negative_position_policy') != 'first_divergence'" in code
+    assert "'-m', 'training.train'" in code
+
+
+def test_kaggle_api_key_is_scoped_to_credential_setup_step():
+    workflow = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "kaggle-runner.yml").read_text(encoding="utf-8")
+    )
+    job = workflow["jobs"]["run"]
+    assert "KAGGLE_KEY" not in job.get("env", {})
+    credential_step = next(step for step in job["steps"] if step["name"] == "Configure Kaggle credentials")
+    assert "KAGGLE_KEY" not in credential_step["env"]
+    assert credential_step["env"]["KAGGLE_API_TOKEN"] == "${{ secrets.KAGGLE_API_TOKEN }}"
+    assert credential_step["env"]["KAGGLE_USERNAME"] == "${{ secrets.KAGGLE_USERNAME }}"
+    workflow_text = (ROOT / ".github" / "workflows" / "kaggle-runner.yml").read_text(encoding="utf-8")
+    assert 'access_token' in workflow_text
+    assert 'KAGGLE_API_TOKEN' in workflow_text
+
+
+def test_full_target_run_requires_explicit_confirmation():
+    workflow_text = (ROOT / ".github" / "workflows" / "kaggle-runner.yml").read_text(encoding="utf-8")
+    assert "confirm_full_training" in workflow_text
+    assert 'CONFIRM_FULL_TRAINING" == "true"' in workflow_text
+    assert 'MODE="profile"' in workflow_text
