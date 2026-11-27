@@ -63,3 +63,40 @@ def test_checkpoint_restores_sampler_cursor_and_next_epoch_order(tmp_path):
     assert len(consumed) == 5
     assert actual_remaining == expected_remaining
     assert actual_next_epoch == expected_next_epoch
+
+def test_resume_contract_rejects_changed_training_horizon(tmp_path):
+    from training.train import build_resume_contract
+
+    data_dir = tmp_path / "dataset"
+    data_dir.mkdir()
+    (data_dir / "manifest.json").write_text("{}", encoding="utf-8")
+    config = {
+        "seed": 7,
+        "model": {"dim": 32, "n_layers": 1},
+        "objective": {"name": "log_probability_margin"},
+        "optimizer": {"lr": 1e-4},
+        "training": {
+            "batch_size": 1, "grad_accum": 1, "warmup_steps": 0,
+            "max_steps": 100, "grad_clip": 1.0, "amp": False,
+            "require_first_divergence_negative_policy": False,
+            "constraint_curriculum": {"enabled": False},
+            "adaptive_negative_pressure": {"enabled": False},
+            "gradient_geometry": {"enabled": False},
+        },
+    }
+    dataset_audit = {"status": "passed"}
+    metadata = build_resume_contract(config, dataset_audit, data_dir)
+    assert metadata["training_contract"]["max_steps"] == 100
+
+    model = NOLFieldNetwork(ModelConfig(dim=32, n_layers=1, local_kernels=(3, 5, 9)))
+    path = tmp_path / "horizon.pt"
+    save_checkpoint(path, model, None, None, 4, config, 7, metadata=metadata)
+
+    changed_config = {
+        **config,
+        "training": {**config["training"], "max_steps": 200},
+    }
+    changed_metadata = build_resume_contract(changed_config, dataset_audit, data_dir)
+    with pytest.raises(ValueError, match="does not match"):
+        load_checkpoint(path, model, expected_metadata=changed_metadata)
+
