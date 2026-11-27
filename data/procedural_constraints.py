@@ -146,7 +146,12 @@ def generate_tasks(*, seed: int = 1337, per_rule: int = 12) -> dict[str, list[Co
                     goal=goal,
                     context=context,
                     forbidden_next_states=forbidden,
-                    forbidden_next_byte_ids=tuple(ord(SYMBOLS[i]) for i in forbidden),
+                    # The output head predicts all 256 byte IDs. Mark every
+                    # byte outside the explicitly legal next-state set negative.
+                    forbidden_next_byte_ids=tuple(
+                        byte_id for byte_id in range(256)
+                        if byte_id not in {ord(SYMBOLS[state]) for state in legal}
+                    ),
                     legal_next_states=legal,
                     solution_path=tuple(path),
                 ))
