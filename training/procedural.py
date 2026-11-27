@@ -16,7 +16,7 @@ from data.procedural_constraints import TransitionRules, verify_negative_labels
 from objectives.set_mass import sparse_negative_set_mass_loss
 from training.amp import make_grad_scaler
 from training.checkpoint import save_checkpoint, load_checkpoint
-from training.sampler import StatefulRandomSampler
+from training.sampler import StatefulRandomSampler, create_iterator_preserving_rng
 
 
 @contextmanager
@@ -269,7 +269,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     accumulation = max(1, int(training.get("grad_accum", 1)))
     warmup = max(0, int(training.get("warmup_steps", 0)))
     eval_every = int(training.get("eval_every", 0))
-    iterator = iter(loader)
+    iterator = create_iterator_preserving_rng(loader)
     with metrics_path.open("a", encoding="utf-8") as log:
         for step in range(start_step, max_steps):
             micro_batches = []
@@ -277,7 +277,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 try:
                     micro_batches.append(next(iterator))
                 except StopIteration:
-                    iterator = iter(loader)
+                    iterator = create_iterator_preserving_rng(loader)
                     micro_batches.append(next(iterator))
             lr = float(optimizer_config["lr"])
             if warmup:
