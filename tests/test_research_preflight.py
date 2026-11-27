@@ -1,12 +1,13 @@
+from pathlib import Path
+
+import yaml
+
 from tools.research_preflight import assess_preflight, EXPECTED_TARGET_PARAMETERS
 
 
 def _fixtures():
-    config = {
-        "model": {"max_seq_len": 1024},
-        "training": {"grad_accum": 8, "min_source_documents": 30,
-                     "require_source_provenance": True, "require_cuda": True},
-    }
+    config_path = Path(__file__).resolve().parents[1] / "configs" / "nol100.yaml"
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     dataset = {
         "status": "passed", "sequence_length": 1024,
         "source_document_count": 30, "source_provenance_reviewed": True,
