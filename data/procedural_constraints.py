@@ -1,10 +1,4 @@
-"""Procedural, rule-verifiable constraint tasks for NOL research.
-
-The generator creates small directed state-transition systems. Every forbidden
-candidate is derived as the complement of an explicitly defined legal-edge
-rule. It never labels an unobserved outcome negative merely because it was not
-seen in a corpus. Evaluator solution paths are kept in a separate file.
-"""
+"""Procedural, rule-verifiable transition constraints for NOL research."""
 from __future__ import annotations
 
 import argparse
@@ -14,7 +8,6 @@ import random
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Iterable
-
 
 SYMBOLS = "ABCDEFGHIJKLMNOP"
 
@@ -44,6 +37,7 @@ class ConstraintTask:
     start: int
     goal: int
     context: str
+    forbidden_next_states: tuple[int, ...]
     forbidden_next_byte_ids: tuple[int, ...]
     legal_next_states: tuple[int, ...]
     solution_path: tuple[int, ...]
@@ -65,31 +59,28 @@ def _shortest_path(rules: TransitionRules, start: int, goal: int) -> tuple[int, 
 
 def verify_path(rules: TransitionRules, path: Iterable[int], goal: int) -> bool:
     values = tuple(int(x) for x in path)
-    if len(values) < 1 or values[-1] != goal:
-        return False
-    return all(rules.allows(a, b) for a, b in zip(values, values[1:]))
+    return bool(values) and values[-1] == goal and all(
+        rules.allows(a, b) for a, b in zip(values, values[1:])
+    )
 
 
-def verify_negative_labels(rules: TransitionRules, source: int, forbidden: Iterable[int]) -> bool:
-    """True only if every supplied forbidden transition violates the rules."""
-    return all(not rules.allows(source, int(candidate)) for candidate in forbidden)
+def verify_negative_labels(
+    rules: TransitionRules, source: int, forbidden_states: Iterable[int]
+) -> bool:
+    """Check that every marked state is actually an illegal next transition."""
+    return all(not rules.allows(source, int(candidate)) for candidate in forbidden_states)
 
 
 def _rule_splits() -> dict[str, list[TransitionRules]]:
-    # Hold out complete rule signatures, not random rows from seen signatures.
+    # Entire rule signatures are held out, not merely random rows.
     return {
         "train": [
             TransitionRules(12, (1, 3)),
             TransitionRules(12, (2, 5)),
             TransitionRules(12, (1, 4), 1),
         ],
-        "validation": [
-            TransitionRules(12, (1, 5), 1),
-        ],
-        "test": [
-            TransitionRules(12, (2, 3), 2),
-            TransitionRules(12, (3, 5)),
-        ],
+        "validation": [TransitionRules(12, (1, 5), 1)],
+        "test": [TransitionRules(12, (2, 3), 2), TransitionRules(12, (3, 5))],
     }
 
 
@@ -102,28 +93,32 @@ def generate_tasks(*, seed: int = 1337, per_rule: int = 12) -> dict[str, list[Co
         for rule_index, rules in enumerate(rule_sets):
             for sample_index in range(per_rule):
                 start = rng.randrange(rules.state_count)
-                candidates = [i for i in range(rules.state_count) if i != start]
-                rng.shuffle(candidates)
-                reachable = [goal for goal in candidates if _shortest_path(rules, start, goal)]
+                goals = [i for i in range(rules.state_count) if i != start]
+                rng.shuffle(goals)
+                reachable = [g for g in goals if _shortest_path(rules, start, g)]
                 if not reachable:
                     continue
                 goal = reachable[0]
                 path = _shortest_path(rules, start, goal)
                 legal = tuple(i for i in range(rules.state_count) if rules.allows(start, i))
                 forbidden = tuple(i for i in range(rules.state_count) if not rules.allows(start, i))
-                rule_text = (
-                    f"STATES={rules.state_count};STEPS={','.join(map(str, rules.step_sizes))};"
-                    f"EVEN_SOURCE_STEP={rules.require_even_source_for_step};"
-                    f"FROM={SYMBOLS[start]};GOAL={SYMBOLS[goal]};"
+                step_a = rules.step_sizes[0]
+                step_b = rules.step_sizes[1] if len(rules.step_sizes) > 1 else 0
+                even = rules.require_even_source_for_step
+                context = (
+                    f"N={rules.state_count:02d};D={step_a:02d},{step_b:02d};"
+                    f"E={even if even is not None else -1:02d};"
+                    f"S={SYMBOLS[start]};G={SYMBOLS[goal]};"
                 )
-                task_key = f"{split}-{rule_index}-{sample_index}-{seed}"
+                task_id = f"{split}-{rule_index}-{sample_index}-{seed}"
                 result[split].append(ConstraintTask(
-                    task_id=task_key,
+                    task_id=task_id,
                     split=split,
                     rules=rules,
                     start=start,
                     goal=goal,
-                    context=rule_text,
+                    context=context,
+                    forbidden_next_states=forbidden,
                     forbidden_next_byte_ids=tuple(ord(SYMBOLS[i]) for i in forbidden),
                     legal_next_states=legal,
                     solution_path=tuple(path),
@@ -132,26 +127,52 @@ def generate_tasks(*, seed: int = 1337, per_rule: int = 12) -> dict[str, list[Co
 
 
 def write_dataset(output_dir: str | Path, *, seed: int = 1337, per_rule: int = 12) -> dict:
+    import numpy as np
+
     root = Path(output_dir)
     root.mkdir(parents=True, exist_ok=True)
     tasks = generate_tasks(seed=seed, per_rule=per_rule)
-    summary = {"version": "procedural-constraints-v1", "seed": seed, "splits": {}}
-    for split, split_tasks in tasks.items():
-        training_path = root / f"constraints_{split}.jsonl"
-        evaluator_path = root / f"evaluator_{split}.jsonl"
-        with training_path.open("w", encoding="utf-8") as train_file, evaluator_path.open("w", encoding="utf-8") as eval_file:
-            for task in split_tasks:
-                train_record = {
+    summary = {
+        "version": "procedural-constraints-v1",
+        "seed": seed,
+        "input_vocab_size": 257,
+        "output_vocab_size": 256,
+        "splits": {},
+    }
+    for split, rows in tasks.items():
+        if not rows:
+            raise RuntimeError(f"no tasks generated for split {split}")
+        train_path = root / f"constraints_{split}.jsonl"
+        eval_path = root / f"evaluator_{split}.jsonl"
+        seq_len = len(rows[0].context.encode("utf-8"))
+        max_negatives = max(len(row.forbidden_next_byte_ids) for row in rows)
+        tokens = np.zeros((len(rows), seq_len + 1), dtype=np.uint16)
+        sparse_ids = np.zeros((len(rows), seq_len, max_negatives), dtype=np.uint16)
+        sparse_mask = np.zeros((len(rows), seq_len, max_negatives), dtype=np.bool_)
+
+        with train_path.open("w", encoding="utf-8") as train_file, eval_path.open("w", encoding="utf-8") as eval_file:
+            for index, task in enumerate(rows):
+                encoded = task.context.encode("utf-8")
+                if len(encoded) != seq_len:
+                    raise RuntimeError("contexts must have equal byte length")
+                tokens[index, 0] = 256
+                tokens[index, 1:] = np.frombuffer(encoded, dtype=np.uint8).astype(np.uint16)
+                forbidden = task.forbidden_next_byte_ids
+                sparse_ids[index, -1, :len(forbidden)] = forbidden
+                sparse_mask[index, -1, :len(forbidden)] = True
+
+                training_record = {
                     "task_id": task.task_id,
                     "context": task.context,
-                    "context_byte_ids": list(task.context.encode("utf-8")),
-                    "forbidden_next_byte_ids": list(task.forbidden_next_byte_ids),\n                    "forbidden_next_states": list(task.forbidden_next_states),
+                    "forbidden_next_byte_ids": list(forbidden),
                     "negative_label_rule": "complement_of_explicit_transition_rule",
-                    "rule_sha256": hashlib.sha256(json.dumps(asdict(task.rules), sort_keys=True).encode()).hexdigest(),
+                    "rule_sha256": hashlib.sha256(
+                        json.dumps(asdict(task.rules), sort_keys=True).encode()
+                    ).hexdigest(),
                     "seed": seed,
                     "split": split,
                 }
-                eval_record = {
+                evaluator_record = {
                     "task_id": task.task_id,
                     "rules": asdict(task.rules),
                     "start": task.start,
@@ -160,14 +181,26 @@ def write_dataset(output_dir: str | Path, *, seed: int = 1337, per_rule: int = 1
                     "solution_path": list(task.solution_path),
                     "solution_verified": verify_path(task.rules, task.solution_path, task.goal),
                 }
-                train_file.write(json.dumps(train_record, sort_keys=True) + "\n")
-                eval_file.write(json.dumps(eval_record, sort_keys=True) + "\n")
+                train_file.write(json.dumps(training_record, sort_keys=True) + chr(10))
+                eval_file.write(json.dumps(evaluator_record, sort_keys=True) + chr(10))
+
+        np.save(root / f"tokens_{split}.npy", tokens)
+        np.save(root / f"negative_class_ids_{split}.npy", sparse_ids)
+        np.save(root / f"negative_id_mask_{split}.npy", sparse_mask)
         summary["splits"][split] = {
-            "tasks": len(split_tasks),
-            "training_file": training_path.name,
-            "evaluator_file": evaluator_path.name,
-            "distinct_rule_signatures": len({json.dumps(asdict(t.rules), sort_keys=True) for t in split_tasks}),
+            "tasks": len(rows),
+            "sequence_length": seq_len,
+            "max_negatives_per_position": max_negatives,
+            "training_file": train_path.name,
+            "evaluator_file": eval_path.name,
+            "tokens_file": f"tokens_{split}.npy",
+            "negative_class_ids_file": f"negative_class_ids_{split}.npy",
+            "negative_id_mask_file": f"negative_id_mask_{split}.npy",
+            "distinct_rule_signatures": len({
+                json.dumps(asdict(row.rules), sort_keys=True) for row in rows
+            }),
         }
+
     (root / "manifest.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     return summary
 
