@@ -72,7 +72,7 @@ def test_unmasked_special_targets_outside_output_vocab_are_ignored():
 
 def test_adaptive_negative_pressure_weights_only_forbidden_positions():
     from objectives.negative import adaptive_negative_pressure_weights
-    logits = torch.tensor([[[4.0, 0.0, 0.0], [0.0, 4.0, 0.0]]])
+    logits = torch.tensor([[[4.0, 0.0, 0.0], [0.0, 0.0, 4.0]]])
     targets = torch.tensor([[0, 1]])
     mask = torch.tensor([[True, False]])
     weights = adaptive_negative_pressure_weights(logits, targets, mask)
