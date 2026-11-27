@@ -44,3 +44,30 @@ No full language-model training is authorized by this experiment. A successful f
 The first automated attempt at this corrected experiment still mounted the previous Kaggle source version: the CLI had only reported that a new dataset version was being created when the notebook was submitted. The run therefore used the old 100-step configuration and old split design, and its result is not evidence about this branch.
 
 The runner now waits for `kaggle datasets status --format json` to report the dataset version as ready before submitting the kernel. The source archive also contains `BUILD_INFO.json` with the exact Git commit SHA, and the notebook refuses to train unless that SHA matches the value injected by the GitHub workflow. This prevents a stale source mount from silently producing another misleading experiment.
+
+## Result: corrected full-vocabulary run (2026-11-27)
+
+GitHub Actions run [46056112199](https://github.com/ControlZBot/NOL/actions/runs/46056112199) completed the intended 300-step diagnostic on a Tesla T4. The Kaggle notebook verified the mounted source SHA as `cb14ea24bd4ad3226a524954fcac4e26ad60dfd1`. The report is evaluation-only and was not used for checkpoint selection.
+
+Final results:
+
+| Split | Forbidden mass | Legal-state mass | Top-1 legal rate | Top-1 confidence |
+|---|---:|---:|---:|---:|
+| Train | 87.50% | 12.50% | 12.50% | 99.99% |
+| Validation | 86.98% | 13.02% | 13.02% | 99.99% |
+| In-distribution test | 87.50% | 12.50% | 12.50% | 99.99% |
+| Held-out rules | 90.63% | 9.37% | 9.38% | 99.99% |
+
+The initial held-out forbidden mass was 99.27%, so the model did move probability into the task alphabet. However, the final output entropy was only about 0.00147 nats, and the top-1 confidence was about 99.99%. The model became extremely concentrated while still selecting forbidden outcomes on most examples. Training loss dropped early and then largely plateaued; this is not evidence of successful rule learning.
+
+### Diagnosed optimization failure
+
+The aggregate probability-mass loss uses a global softmax. When nearly all probability has collapsed onto one forbidden class, the derivative of the forbidden mass with respect to that dominant logit approaches zero. The remaining unmarked classes also have near-zero probability, so their gradients become tiny. This creates a saturation trap: the model can remain confidently wrong while the negative-only gradient nearly disappears.
+
+The next bounded experiment changes only the objective geometry. The proposed `negative_set_log_odds` loss penalizes:
+
+`logsumexp(forbidden logits) - logsumexp(unmarked logits)`
+
+against the log-odds threshold implied by the same `mass_budget`. Its zero-loss boundary is mathematically the same forbidden-mass budget, but its group-normalized gradient does not vanish merely because the global softmax has saturated on a forbidden class. It still uses only explicit negative labels and their unmarked complement; it adds no positive target, cross-entropy, reward, or solution-path supervision.
+
+The code adds a regression test comparing gradients at a deliberately saturated example, plus top-1 class-distribution metrics to expose any remaining output collapse. This is a hypothesis to test, not a claim that the new objective will solve the task. The next GPU run should be a matched 300-step objective comparison on the same synthetic splits. Do not start it until the updated CI passes and the user explicitly authorizes another GPU run.
