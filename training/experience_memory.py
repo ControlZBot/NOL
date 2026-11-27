@@ -7,6 +7,7 @@ must never be treated as positive token targets or verified facts by default.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -50,7 +51,7 @@ class ExperienceMemory:
         if self.timeout <= 0:
             raise ValueError("timeout must be positive")
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as db:
+        with self._connection() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""
                 CREATE TABLE IF NOT EXISTS experiences (
@@ -76,6 +77,16 @@ class ExperienceMemory:
         db.execute("PRAGMA busy_timeout = 30000")
         return db
 
+    @contextmanager
+    def _connection(self):
+        """Commit/rollback transactions and always close the SQLite handle."""
+        db = self._connect()
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
     @staticmethod
     def _validate_embedding(embedding):
         if embedding is None:
@@ -100,14 +111,23 @@ class ExperienceMemory:
             json.dumps(embedding) if embedding is not None else None,
             json.dumps(sorted(set(experience.tags))),
         )
-        with self._connect() as db:
+        with self._connection() as db:
             cursor = db.execute("""
                 INSERT OR IGNORE INTO experiences
                 (record_id, task_key, content, status, scope, provenance,
                  confidence, embedding, tags)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, payload)
-            return cursor.rowcount == 1
+            if cursor.rowcount == 1:
+                return True
+            existing = db.execute(
+                "SELECT task_key, content, status, scope, provenance, confidence, embedding, tags "
+                "FROM experiences WHERE record_id = ?",
+                (experience.record_id,),
+            ).fetchone()
+            if existing is None or existing != payload[1:]:
+                raise ValueError("record_id already exists with different experience content")
+            return False
 
     @staticmethod
     def _cosine(left, right):
@@ -126,7 +146,7 @@ class ExperienceMemory:
         if not task_key or limit < 1:
             raise ValueError("task_key must be non-empty and limit must be >= 1")
         query_embedding = self._validate_embedding(embedding)
-        with self._connect() as db:
+        with self._connection() as db:
             rows = db.execute("""
                 SELECT record_id, task_key, content, status, scope, provenance,
                        confidence, embedding, tags
@@ -160,7 +180,7 @@ class ExperienceMemory:
         return results[:limit]
 
     def count(self) -> int:
-        with self._connect() as db:
+        with self._connection() as db:
             return int(db.execute("SELECT COUNT(*) FROM experiences").fetchone()[0])
 
 
