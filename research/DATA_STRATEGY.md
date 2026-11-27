@@ -52,5 +52,5 @@ The existing Kaggle notebook's `profile` mode corresponds to layer 2. Its curren
 - Language corpus: 31 candidate titles are listed, but no rights reviews are recorded as complete.
 - Procedural benchmark: `data/procedural_constraints.py` generates finite-state tasks, independently verifiable legal/forbidden transitions, held-out rule signatures, optimizer-only JSONL and sparse arrays, and separate evaluator answer files. `training/procedural.py` is now selected through the unified `training.train` entry point using `data.format: procedural_sparse`; it supports negative-only optimization, validation, checkpoint/resume, and held-out test reporting. This is a mechanism experiment, not a language-model training result.
 - CPU software smoke: previously exercised a reduced synthetic fixture, but it is not a substitute for the new procedural benchmark.
-- Kaggle profile: a previous submission completed with failure during the Kaggle completion wait; no output artifact was retained, so the exact runtime failure is not established.
+- Kaggle profile: an earlier profile submission was observed in progress, but its final status and output artifact were not verified. No successful target-hardware profile is established.
 - Reviewed-data Kaggle smoke: not run. No reviewed dataset is ready.
