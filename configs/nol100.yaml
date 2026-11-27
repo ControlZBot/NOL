@@ -39,4 +39,4 @@ training:
   num_workers: 0
   amp: true
   require_cuda: true
-  output_dir: runs/nol100
+  adaptive_negative_pressure:\n    enabled: true\n    min_weight: 0.5\n    max_weight: 2.0\n    power: 0.5\n  output_dir: runs/nol100
