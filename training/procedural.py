@@ -43,14 +43,14 @@ class ProceduralNegativeDataset(Dataset):
             raise ValueError(f"invalid procedural token/label array ranks in {split}")
         if self.mask.shape != self.ids.shape:
             raise ValueError(f"negative mask does not align with sparse labels in {split}")
-        if self.ids.shape[:2] != (self.tokens.shape[0], self.tokens.shape[1] - 1):
+        if self.ids.shape[:2] != self.tokens.shape:
             raise ValueError(f"sparse labels do not align with token inputs in {split}")
         if self.tokens.dtype != np.uint16 or self.ids.dtype != np.uint16 or self.mask.dtype != np.bool_:
             raise TypeError(f"invalid procedural array dtypes in {split}")
         if not np.all(self.tokens[:, 0] == 256) or np.any(self.tokens[:, 1:] > 255):
             raise ValueError(f"invalid byte/BOS token encoding in {split}")
-        if not np.all(self.mask.any(axis=-1).sum(axis=1) > 0):
-            raise ValueError(f"each procedural sample needs at least one negative position in {split}")
+        if not np.all(self.mask[:, -1].any(axis=-1)):
+            raise ValueError(f"each procedural sample needs a negative set at the final full-context position in {split}")
         selected = self.ids[self.mask]
         if selected.size and (selected.min() < 0 or selected.max() > 255):
             raise ValueError(f"forbidden class ID outside byte vocabulary in {split}")
@@ -161,7 +161,7 @@ def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=Non
             if max_batches is not None and index >= max_batches:
                 break
             tokens, ids, mask = tokens.to(device), ids.to(device), mask.to(device)
-            logits = model(tokens[:, :-1]).float()
+            logits = model(tokens).float()
             probabilities = logits.softmax(-1)
             valid_positions = mask.any(dim=-1)
             rows = torch.arange(logits.shape[0], device=device)[:, None, None].expand_as(ids)
@@ -227,7 +227,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         overlap = datasets[left].rule_signatures & datasets[right].rule_signatures
         if overlap:
             raise ValueError(f"procedural rule-signature leakage between {left} and {right}")
-    sequence_length = int(train_data.tokens.shape[1] - 1)
+    sequence_length = int(train_data.tokens.shape[1])
     if model_config.max_seq_len != sequence_length:
         raise ValueError(f"model max_seq_len={model_config.max_seq_len} but data length={sequence_length}")
 
@@ -338,7 +338,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
             for tokens, ids, mask in micro_batches:
                 tokens, ids, mask = tokens.to(device), ids.to(device), mask.to(device)
                 with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=amp):
-                    logits = model(tokens[:, :-1])
+                    logits = model(tokens)
                     stats = sparse_negative_set_mass_loss(
                         logits, ids, mask, mass_budget=mass_budget
                     )
