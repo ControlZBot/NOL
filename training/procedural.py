@@ -78,14 +78,17 @@ class ProceduralNegativeDataset(Dataset):
             if not isinstance(rule_data, dict):
                 raise ValueError(f"procedural row lacks explicit rule provenance in {split}")
             rules = TransitionRules(
-                state_count=int(rule_data["state_count"]),
-                step_sizes=tuple(int(value) for value in rule_data["step_sizes"]),
-                require_even_source_for_step=(
-                    None if rule_data.get("require_even_source_for_step") is None
-                    else int(rule_data["require_even_source_for_step"])
-                ),
+                # Pass raw JSON values through the strict dataclass validator.
+                # Casting here first would silently turn tampered values such as
+                # 2.5 into 2 and weaken the dataset's rule-provenance audit.
+                state_count=rule_data["state_count"],
+                step_sizes=tuple(rule_data["step_sizes"]),
+                require_even_source_for_step=rule_data.get("require_even_source_for_step"),
             )
-            source_state = int(record["source_state"])
+            raw_source_state = record["source_state"]
+            source_state = int(raw_source_state)
+            if isinstance(raw_source_state, bool) or source_state != raw_source_state:
+                raise ValueError(f"procedural source state must be an integer in {split} row {index}")
             if not 0 <= source_state < rules.state_count:
                 raise ValueError(f"procedural source state outside rule alphabet in {split} row {index}")
             step_a = rules.step_sizes[0]
