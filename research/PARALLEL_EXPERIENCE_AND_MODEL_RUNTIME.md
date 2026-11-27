@@ -49,7 +49,7 @@ At runtime, NAPS is intended to:
 - reuse, merge, or prune states under explicit rules;
 - decode a candidate answer and independently verify it where possible.
 
-NAPS does not literally inspect source code or read weights as text. It explores the model's activation states. Recurrent stability is not proof of correctness, and multiple paths are not automatically better than one path at equal compute.
+NAPS does not literally inspect source code or read weights as text. It explores the model's activation states. Recurrent stability is not proof of correctness, and multiple paths are not automatically better than one path at equal compute. The initial isolated prototype is in `architecture/naps.py`; it emits bounded trajectories but does not yet rank, prune, merge, decode, verify, or train pathways.
 
 There is no adaptive-thinking/difficulty-gated mode in the design. NOL's intended reasoning capabilities are available by default; resource budgets are engineering limits, not capability tiers.
 
