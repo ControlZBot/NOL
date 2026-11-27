@@ -81,3 +81,10 @@ def test_memory_rejects_reuse_of_record_id_with_different_content(tmp_path):
     assert memory.add(original)
     with pytest.raises(ValueError, match="different experience content"):
         memory.add(conflicting)
+
+
+
+def test_cosine_similarity_handles_large_finite_embeddings():
+    memory = ExperienceMemory(tmp_path := __import__("pathlib").Path("/tmp/nol-unused-memory.sqlite3"))
+    similarity = memory._cosine((1e308, 1e308), (1e308, 0.0))
+    assert similarity == pytest.approx(2 ** -0.5)
