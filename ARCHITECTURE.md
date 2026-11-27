@@ -58,7 +58,7 @@ The inhibitory proposal is explicitly subtracted from the unconstrained field. I
 
 `X_next = X'_t + W_down U_t`
 
-The stack repeats this field update 14 times in the 100M configuration. A tied byte embedding/readout produces scores for the 256 byte values only. BOS is input-only; there is no EOS or PAD token in the training sequence arrays, and no special token can become a candidate output.
+The stack repeats this field update 14 times in the original configuration. When enabled, a low-rank unified constraint field is added inside each layer before the field projection. A tied byte embedding/readout produces scores for the 256 byte values only. BOS is input-only; there is no EOS or PAD token in the training sequence arrays, and no special token can become a candidate output.
 
 ## Parameter budget
 
@@ -73,7 +73,7 @@ Target configuration:
 | Gated update multiplier | 2 |
 | Local kernels | 3, 9, 27 |
 | Maximum model input | 1,024 positions |
-| Trainable parameters | **99,761,664** |
+| Trainable parameters | **103,659,376** (with the unified constraint field enabled) |
 | Self-attention modules | **0** |
 
 The count is measured from the instantiated PyTorch module, not estimated from a formula.
@@ -106,3 +106,51 @@ The configuration exposes three switches so each proposed mechanism can be remov
 - `use_inhibitory_stream`
 
 Small-context-length smoke ablation configs are supplied under `configs/ablations/`. These are intended to test code paths and isolate component effects before spending GPU time on full-scale runs. Ablations must use the same negative-only data protocol and multiple seeds; their results should be interpreted within NOL's own architecture.
+
+
+## Unified constraint field extension
+
+The research configuration enables a low-rank auxiliary field inside each existing NCFN layer. It is additive: local causal fields, prefix associative memory, explicit subtractive inhibition, gated channel updates, and the byte readout remain intact.
+
+The auxiliary field projects each layer state into a compact latent width (default: max(16, width/8)) and combines these mechanisms:
+
+| Mechanism | Implementation | Intended hypothesis |
+|---|---|---|
+| Adaptive constraint activity | Learned proposal and activity gate | Modulate constraint-related features by context |
+| Multi-timescale memory | Causal moving averages over configured windows | Preserve short-, medium-, and long-range regularities |
+| Conflict detection | Interaction between two learned feature channels | Detect internally competing constraint signals |
+| Constraint propagation | Causal interaction with the preceding latent state | Carry related activity forward without future access |
+| Predictive constraint state | Shifted slow state projected into the current field | Provide a prior-position estimate |
+| Representation competition | Softmax competition between learned feature groups | Encourage feature specialization |
+| Constraint resonance | Multiplicative interactions between timescales | Amplify recurring cross-scale structure |
+| Field consolidation | Learned projection of the slow field | Preserve persistent activity patterns |
+| Context-adaptive pressure | Learned gate over the combined auxiliary field | Regulate the auxiliary contribution |
+
+These names describe architectural hypotheses. In particular, the learned channels are not known semantic positive/negative labels, and conflict activation is not a proof of logical contradiction.
+
+The auxiliary field is low-rank to limit the parameter increase. With the 768-wide, 14-layer target, the expected parameter count is 103,659,376. The instantiated parameter-count tool is authoritative and must be run before profiling.
+
+## Relational inference research utility
+
+`nol.relations.derive_constraint_closure` provides a separate, explicit symbolic evaluation utility. It supports only declared rules:
+
+- Symmetry for `not_equal` and explicitly mutual `mutually_excludes`.
+- Transitivity for strict `precedes`.
+- Detection of strict-order cycles as contradictions.
+
+It does not parse natural language, infer category membership, or feed derived facts into the optimizer. This separation lets us test whether NOL's learned representations exhibit relational generalization without silently giving the model symbolic answers during training. The utility is an oracle/reference for controlled experiments, not evidence that the neural network has learned these rules.
+
+## Negative-only adaptive pressure
+
+The target configuration enables detached hard-negative weighting for the margin objective. At each batch, already-marked forbidden continuations are weighted according to their current probability relative to other marked continuations. Weights are normalized to mean one over selected positions and clipped to configured bounds.
+
+This changes relative emphasis only among negative labels. It does not create positive targets, reward an alternative byte, or change which positions are supervised. It is a batch-local adaptive mechanism, not a persistent memory of violations across optimizer steps.
+
+## Training-side mechanisms
+
+- **Constraint curriculum:** an optional checkpointable sampler gradually expands the eligible training subset from lower to higher negative-byte rarity. Rarity is only a sampling/coverage proxy, not a semantic difficulty label. Its permutation, cursor, and progress are stored in checkpoints. The target config enables it with an initial 25% subset.
+- **Adaptive negative pressure:** a detached, batch-local weighting scheme gives greater relative weight to currently higher-probability forbidden continuations. It is calibrated against the uniform byte probability, so it remains active even with one negative per microbatch, and never rewards alternatives. It is enabled for the target margin objective.
+- **Inhibitory plasticity:** inhibitory-stream parameters use a dedicated AdamW parameter group with an independent learning-rate multiplier. The target uses a neutral multiplier of 1.0 until controlled sweeps justify a different value.
+- **Gradient geometry:** an optional per-layer sketch tracks cosine similarity between successive optimizer-step gradient signatures. It is diagnostic only and never modifies gradients. The signature is an approximation based on per-parameter chunk means, not an exact full-gradient cosine. The target config enables 16 chunks.
+
+These mechanisms are experimental. Curriculum ordering can change which negative examples are seen early; adaptive pressure changes relative emphasis among negative labels; gradient geometry adds measurement overhead. Their effects must be isolated with ablations and multiple seeds before interpreting any training result.

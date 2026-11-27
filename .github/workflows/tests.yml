@@ -6,11 +6,17 @@ on:
       - develop
       - research/negative-provenance-v0.13
       - automation/kaggle-profile-runner
+      - research/unified-constraint-architecture-v0.14
   pull_request:
     branches:
       - main
       - develop
       - research/negative-provenance-v0.13
+      - automation/kaggle-profile-runner
+
+concurrency:
+  group: nol-software-checks-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

@@ -2,18 +2,17 @@
 
 ## Current state
 
-The NOL software path is implemented and has passed its current CPU validation:
+The pre-v0.14 NOL software path passed its earlier CPU validation. The unified-architecture v0.14 branch adds new components and must complete its own CI and smoke validation before it can be considered validated:
 
 - 71 automated tests pass in the v0.13 source bundle.
-- Python compilation passes.
-- The 99,761,664-parameter target configuration is verified.
+- Python compilation passed for the earlier source bundle. The updated architecture parameter count must be verified by CI.
 - A 20-step CPU smoke run completed with a reduced model and synthetic fixture documents. It exercised data preparation, auditing, optimizer updates, validation, checkpoint creation, and final test reporting.
 
 This establishes that the software can execute a small training run. It is not a research result. No full-size model has been trained, no rights-reviewed corpus has been prepared, and no physical accelerator profile has been completed.
 
 ## First baseline
 
-The first research baseline is configs/nol100.yaml with the log_probability_margin objective. The target config requires the first_divergence dataset policy.
+The current research target is configs/nol100.yaml with the log_probability_margin objective, unified constraint field, adaptive negative pressure, constraint curriculum, and gradient-geometry diagnostics. The target config requires the first_divergence dataset policy.
 
 Under this policy, only the earliest changed byte in each corrupted sequence is marked. All bytes before that position are unchanged, so the model scores the marked candidate under the original source prefix. The legacy all_changed policy remains available for comparison. Its later marked bytes can be conditioned on prefixes that already contain corruption.
 
@@ -30,7 +29,7 @@ This change improves context alignment but does not establish semantic invalidit
 
 ## Baseline target configuration
 
-- Parameters: 99,761,664
+- Parameters: 103,659,376
 - Sequence length: 1,024 bytes
 - Microbatch: 1
 - Gradient accumulation: 8
@@ -60,3 +59,15 @@ A genuinely different multi-negative experiment still requires a representation 
 - [ ] Start the 10,000-step baseline and preserve checkpoints, metrics, and test reports.
 
 A passing software test or falling negative loss does not demonstrate useful sequence behavior. Report collapse, null results, and negative outcomes without treating them as success.
+
+
+## Unified architecture validation gate
+
+The v0.14 extension is not yet a training result. Before any full training:
+- pass the updated software suite and compile checks;
+- verify the instantiated parameter count (expected 103,659,376);
+- test causal invariance, checkpoint/resume with the curriculum sampler, finite gradients, and the relational closure utility;
+- profile the updated architecture on Kaggle CUDA, including curriculum and diagnostic overhead;
+- run a reduced real-data smoke only after the rights-reviewed corpus and manifest gates are satisfied.
+
+The relational closure engine is a controlled symbolic reference utility. It must not be mistaken for learned relational reasoning by the neural model.

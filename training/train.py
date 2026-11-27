@@ -9,11 +9,13 @@ import numpy as np
 import torch
 import yaml
 from torch.utils.data import Dataset, DataLoader
-from training.sampler import StatefulRandomSampler
+from training.sampler import StatefulRandomSampler, ConstraintCurriculumSampler
+from training.gradient_geometry import GradientGeometryTracker
 from tqdm import tqdm
 
 from architecture.model import ModelConfig, NOLFieldNetwork
-from objectives.negative import masked_unlikelihood_loss, masked_log_probability_margin_loss
+from objectives.negative import (masked_unlikelihood_loss, masked_log_probability_margin_loss,
+                                 adaptive_negative_pressure_weights)
 from objectives.set_mass import indexed_negative_set_mass_loss
 from training.checkpoint import save_checkpoint, load_checkpoint
 from training.amp import make_grad_scaler
@@ -142,7 +144,31 @@ def main():
     requested_workers = int(training_cfg.get("num_workers", 0))
     if requested_workers != 0:
         print("note: forcing num_workers=0 for exact mid-epoch sampler recovery")
-    sampler = StatefulRandomSampler(train_dataset, generator=loader_generator)
+    curriculum_cfg = training_cfg.get("constraint_curriculum", {})
+    if curriculum_cfg.get("enabled", False):
+        # Rank samples by the average rarity of their explicitly marked negative
+        # byte IDs. This remains informative under first_divergence, where each
+        # sample generally has exactly one marked position.
+        masks_array = np.asarray(train_dataset.masks, dtype=np.bool_)
+        tokens_array = np.asarray(train_dataset.tokens, dtype=np.int64)
+        row_indices, position_indices = np.nonzero(masks_array)
+        marked_ids = tokens_array[row_indices, position_indices]
+        if marked_ids.size and bool(((marked_ids < 0) | (marked_ids >= model_config.output_vocab_size)).any()):
+            raise ValueError("curriculum found a marked target outside the byte output vocabulary")
+        counts = np.bincount(marked_ids, minlength=model_config.output_vocab_size)
+        frequencies = (counts[marked_ids] + 1.0) / (marked_ids.size + model_config.output_vocab_size)
+        rarity = -np.log(frequencies)
+        row_scores = np.bincount(row_indices, weights=rarity, minlength=len(train_dataset))
+        row_counts = np.bincount(row_indices, minlength=len(train_dataset))
+        difficulty_values = np.divide(row_scores, np.maximum(row_counts, 1))
+        difficulty_values[row_counts == 0] = np.inf
+        difficulty = difficulty_values.tolist()
+        sampler = ConstraintCurriculumSampler(
+            train_dataset, difficulty, generator=loader_generator,
+            initial_fraction=curriculum_cfg.get("initial_fraction", 0.25),
+        )
+    else:
+        sampler = StatefulRandomSampler(train_dataset, generator=loader_generator)
     train_loader = DataLoader(
         train_dataset,
         batch_size=int(training_cfg["batch_size"]),
@@ -171,14 +197,34 @@ def main():
         pass
 
     opt_cfg = config["optimizer"]
+    inhibitory_parameters = [
+        parameter for name, parameter in model.named_parameters()
+        if ".inhibitory." in name
+    ]
+    inhibitory_ids = {id(parameter) for parameter in inhibitory_parameters}
+    ordinary_parameters = [
+        parameter for parameter in model.parameters() if id(parameter) not in inhibitory_ids
+    ]
+    parameter_groups = [{"params": ordinary_parameters, "lr_multiplier": 1.0}]
+    inhibitory_lr_multiplier = float(opt_cfg.get("inhibitory_lr_multiplier", 1.0))
+    if inhibitory_parameters:
+        if inhibitory_lr_multiplier <= 0.0:
+            raise ValueError("inhibitory_lr_multiplier must be positive")
+        parameter_groups.append({
+            "params": inhibitory_parameters,
+            "lr_multiplier": inhibitory_lr_multiplier,
+        })
     optimizer = torch.optim.AdamW(
-        model.parameters(), lr=float(opt_cfg["lr"]),
+        parameter_groups, lr=float(opt_cfg["lr"]),
         betas=tuple(opt_cfg.get("betas", [0.9, 0.95])),
         eps=float(opt_cfg.get("eps", 1e-8)),
         weight_decay=float(opt_cfg.get("weight_decay", 0.0)),
     )
     use_amp = device.type == "cuda" and bool(training_cfg.get("amp", True))
     scaler = make_grad_scaler(use_amp)
+    geometry_cfg = training_cfg.get("gradient_geometry", {})
+    geometry_tracker = GradientGeometryTracker(geometry_cfg.get("chunks", 16)) if geometry_cfg.get("enabled", False) else None
+    geometry_interval = max(1, int(geometry_cfg.get("interval", 25)))
 
     dataset_audit_sha256 = __import__("hashlib").sha256(
         json.dumps(dataset_audit, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -191,7 +237,7 @@ def main():
         "optimizer": config["optimizer"],
         "training_contract": {
             key: training_cfg.get(key) for key in
-            ("batch_size", "grad_accum", "warmup_steps", "grad_clip", "amp", "require_first_divergence_negative_policy")
+            ("batch_size", "grad_accum", "warmup_steps", "grad_clip", "amp", "require_first_divergence_negative_policy", "constraint_curriculum", "adaptive_negative_pressure", "gradient_geometry")
         },
         "seed": seed,
     }
@@ -214,6 +260,9 @@ def main():
         "val_ood_negative_probability", "val_id_effective_rank_fraction",
         "val_id_active_channel_fraction", "val_id_inhibition_ratio",
         "val_id_local_rms", "val_id_memory_rms", "val_id_inhibition_rms",
+        "val_id_constraint_activity_rms", "val_id_conflict_mean", "val_id_propagation_rms",
+        "val_id_resonance_rms", "val_id_consolidated_rms", "val_id_competition_entropy",
+        "val_id_constraint_delta_rms", "gradient_geometry_mean_cosine", "gradient_geometry_groups",
     ]
     if args.resume and metrics_path.exists():
         # A run may have been resumed from an older checkpoint after later rows
@@ -244,6 +293,8 @@ def main():
                 try:
                     batch = next(iterator)
                 except StopIteration:
+                    if isinstance(sampler, ConstraintCurriculumSampler):
+                        sampler.set_progress(step / max(1, int(training_cfg["max_steps"])))
                     iterator = iter(train_loader)
                     batch = next(iterator)
                 if bool(batch[1][:, 1:].any()):
@@ -253,7 +304,7 @@ def main():
             warmup_steps = max(0, int(training_cfg.get("warmup_steps", 0)))
             scheduled_lr = base_lr if warmup_steps == 0 else base_lr * min(1.0, (step + 1) / warmup_steps)
             for group in optimizer.param_groups:
-                group["lr"] = scheduled_lr
+                group["lr"] = scheduled_lr * float(group.get("lr_multiplier", 1.0))
 
             optimizer.zero_grad(set_to_none=True)
             losses, mean_probabilities, max_probabilities, active_fractions = [], [], [], []
@@ -268,13 +319,25 @@ def main():
                     logits = model(inputs)
                     objective_cfg = config.get("objective", {"name": "log_probability_margin"})
                     objective_name = objective_cfg.get("name", "log_probability_margin")
+                    pressure_cfg = training_cfg.get("adaptive_negative_pressure", {})
+                    pressure_weights = None
+                    if pressure_cfg.get("enabled", False) and objective_name in {"log_probability_margin", "unlikelihood"}:
+                        pressure_weights = adaptive_negative_pressure_weights(
+                            logits, negative_targets, negative_mask,
+                            min_weight=pressure_cfg.get("min_weight", 0.5),
+                            max_weight=pressure_cfg.get("max_weight", 2.0),
+                            power=pressure_cfg.get("power", 0.5),
+                        )
                     if objective_name == "log_probability_margin":
                         loss, diagnostics = masked_log_probability_margin_loss(
                             logits, negative_targets, negative_mask,
                             margin=objective_cfg.get("margin", 0.5 / model_config.output_vocab_size),
+                            position_weights=pressure_weights,
                         )
                     elif objective_name == "unlikelihood":
-                        loss, diagnostics = masked_unlikelihood_loss(logits, negative_targets, negative_mask)
+                        loss, diagnostics = masked_unlikelihood_loss(
+                            logits, negative_targets, negative_mask, position_weights=pressure_weights
+                        )
                     elif objective_name == "negative_set_mass":
                         stats = indexed_negative_set_mass_loss(
                             logits, negative_targets, negative_mask,
@@ -302,6 +365,8 @@ def main():
             scaler.unscale_(optimizer)
             if not all(torch.isfinite(torch.tensor(value)) for value in losses):
                 raise FloatingPointError(f"non-finite objective at step {step}; optimizer step aborted")
+            geometry_metrics = (geometry_tracker.observe(model)
+                                if geometry_tracker is not None and step % geometry_interval == 0 else {})
             gradient_norm = torch.nn.utils.clip_grad_norm_(
                 model.parameters(), float(training_cfg.get("grad_clip", 1.0))
             )
@@ -331,6 +396,15 @@ def main():
                 "val_id_local_rms": "",
                 "val_id_memory_rms": "",
                 "val_id_inhibition_rms": "",
+                "val_id_constraint_activity_rms": "",
+                "val_id_conflict_mean": "",
+                "val_id_propagation_rms": "",
+                "val_id_resonance_rms": "",
+                "val_id_consolidated_rms": "",
+                "val_id_competition_entropy": "",
+                "val_id_constraint_delta_rms": "",
+                "gradient_geometry_mean_cosine": geometry_metrics.get("gradient_geometry_mean_cosine", ""),
+                "gradient_geometry_groups": geometry_metrics.get("gradient_geometry_groups", ""),
             }
 
             if eval_every > 0 and step > 0 and step % eval_every == 0:
@@ -344,6 +418,13 @@ def main():
                 row["val_id_local_rms"] = id_metrics.get("mean_layer_local_rms", "")
                 row["val_id_memory_rms"] = id_metrics.get("mean_layer_memory_rms", "")
                 row["val_id_inhibition_rms"] = id_metrics.get("mean_layer_inhibition_rms", "")
+                row["val_id_constraint_activity_rms"] = id_metrics.get("mean_layer_constraint_activity_rms", "")
+                row["val_id_conflict_mean"] = id_metrics.get("mean_layer_conflict_mean", "")
+                row["val_id_propagation_rms"] = id_metrics.get("mean_layer_propagation_rms", "")
+                row["val_id_resonance_rms"] = id_metrics.get("mean_layer_resonance_rms", "")
+                row["val_id_consolidated_rms"] = id_metrics.get("mean_layer_consolidated_rms", "")
+                row["val_id_competition_entropy"] = id_metrics.get("mean_layer_competition_entropy", "")
+                row["val_id_constraint_delta_rms"] = id_metrics.get("mean_layer_constraint_delta_rms", "")
                 model.train()
                 print(f"\nvalidation step={step}: in_distribution={id_metrics} out_of_distribution={ood_metrics}")
 
