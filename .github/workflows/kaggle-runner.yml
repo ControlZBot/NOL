@@ -31,7 +31,6 @@ on:
       - research/unified-nol-ecosystem-v0.16
       - research/current-source-audit
     paths:
-      - ".github/workflows/kaggle-runner.yml"
       - "notebooks/kaggle_train.ipynb"
       - "configs/**"
       - "training/**"
@@ -246,14 +245,27 @@ jobs:
             exit 1
           fi
 
-      - name: Download Kaggle outputs
+      - name: Download compact evaluation report only
         if: always() && env.SELECTED_MODE != 'train'
         continue-on-error: true
         shell: bash
         run: |
           mkdir -p kaggle-output
-          KERNEL_ID="${KAGGLE_USERNAME,,}/nol-100-runner"
-          kaggle kernels output "$KERNEL_ID" -p kaggle-output || true
+          python - <<'PY'
+          import os
+          from kaggle.api.kaggle_api_extended import KaggleApi
+
+          api = KaggleApi()
+          api.authenticate()
+          kernel_id = f"{os.environ['KAGGLE_USERNAME'].lower()}/nol-100-runner"
+          downloaded = api.kernels_output(
+              kernel_id,
+              path="kaggle-output",
+              file_pattern=r"test_report\\.json$",
+              quiet=False,
+          )
+          print("Selected Kaggle evaluation output:", downloaded)
+          PY
 
       - name: Upload experiment outputs
         if: always() && env.SELECTED_MODE != 'train'
