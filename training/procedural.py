@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from contextlib import contextmanager
 import json
 from pathlib import Path
 
@@ -16,6 +17,16 @@ from objectives.set_mass import sparse_negative_set_mass_loss
 from training.amp import make_grad_scaler
 from training.checkpoint import save_checkpoint, load_checkpoint
 from training.sampler import StatefulRandomSampler
+
+
+@contextmanager
+def _temporary_eval_mode(model):
+    was_training = model.training
+    model.eval()
+    try:
+        yield
+    finally:
+        model.train(was_training)
 
 
 class ProceduralNegativeDataset(Dataset):
@@ -131,9 +142,7 @@ def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=Non
     non_state_mass_sum = 0.0
     batches = 0
     sample_offset = 0
-    was_training = model.training
-    model.eval()
-    with torch.no_grad():
+    with _temporary_eval_mode(model), torch.no_grad():
         for index, (tokens, ids, mask) in enumerate(loader):
             if max_batches is not None and index >= max_batches:
                 break
@@ -170,7 +179,6 @@ def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=Non
             sample_offset += tokens.shape[0]
             entropy_sum += float((-(probabilities * probabilities.clamp_min(1e-12).log()).sum(-1)).mean())
             batches += 1
-    model.train(was_training)
     return {
         "mean_forbidden_set_mass": mass_sum / position_count if position_count else float("nan"),
         "max_forbidden_set_mass": max_mass,
