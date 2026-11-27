@@ -170,7 +170,7 @@ jobs:
               datasets.append(research)
           metadata = {
               "id": f"{username}/nol-100-runner",
-              "title": "NOL-100 Controlled Experiment Runner",
+              "title": "NOL-100 Runner",
               "code_file": "kaggle_train.ipynb",
               "language": "python",
               "kernel_type": "notebook",
