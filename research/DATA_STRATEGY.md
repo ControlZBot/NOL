@@ -41,7 +41,7 @@ Start with deterministic verifiers. A candidate is rejected only when the rule e
 
 1. **Software smoke:** CPU tests with tiny synthetic fixtures. This checks tensor shapes, objective math, gradients, checkpoint/resume, and data plumbing. It is not a training result.
 2. **Accelerator profile:** a disposable synthetic-input run on the target Kaggle GPU. It measures throughput and memory, not learning and not corpus readiness.
-3. **Synthetic constraint smoke:** a tiny generated, rule-verifiable dataset exercises the negative-only training path without relying on third-party text rights.
+3. **Synthetic constraint smoke:** run `python -m data.procedural_constraints --output_dir /tmp/nol-procedural`, then `python tools/smoke_procedural_constraints.py --data_dir /tmp/nol-procedural`. This exercises sparse multi-negative constraints, optimizer gradients, and shared-transition NAPS without third-party text rights.
 4. **Reviewed-data smoke:** a short run on a small, fully audited real corpus after rights and negative-label review.
 5. **Research training:** the separately authorized 10,000-step run, only after all gates pass.
 
@@ -50,7 +50,7 @@ The existing Kaggle notebook's `profile` mode corresponds to layer 2. Its curren
 ## Current state
 
 - Language corpus: 31 candidate titles are listed, but no rights reviews are recorded as complete.
-- Procedural NAPS benchmark: design specified; generator and verifier still need implementation.
+- Procedural benchmark: `data/procedural_constraints.py` generates finite-state tasks, independently verifiable legal/forbidden transitions, held-out rule signatures, optimizer-only JSONL and sparse arrays, and separate evaluator answer files. `tools/smoke_procedural_constraints.py` runs a tiny CPU/GPU negative-only optimizer smoke and exercises NAPS with an exact shared NCFN layer. This is a mechanism smoke, not a language-model training result.
 - CPU software smoke: previously exercised a reduced synthetic fixture, but it is not a substitute for the new procedural benchmark.
 - Kaggle profile: a previous submission completed with failure during the Kaggle completion wait; no output artifact was retained, so the exact runtime failure is not established.
 - Reviewed-data Kaggle smoke: not run. No reviewed dataset is ready.
