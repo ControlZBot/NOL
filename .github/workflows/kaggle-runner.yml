@@ -24,6 +24,11 @@ on:
         type: boolean
         required: true
         default: false
+      source_branch:
+        description: "Branch to check out for the experiment source (manual runs default to the diagnostics branch)"
+        type: string
+        required: false
+        default: research/negative-objective-diagnostics
   push:
     branches:
       - automation/kaggle-profile-runner
@@ -50,12 +55,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
+      INPUT_SOURCE_BRANCH: ${{ inputs.source_branch || '' }}
       REQUESTED_MODE: ${{ inputs.mode || 'auto' }}
       RESEARCH_DATASET_ID: ${{ inputs.research_dataset_id || '' }}
       CONFIRM_FULL_TRAINING: ${{ inputs.confirm_full_training || 'false' }}
     steps:
       - name: Check out NOL
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_branch || github.ref }}
+
+      - name: Record checked-out source identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          SOURCE_BRANCH="${INPUT_SOURCE_BRANCH:-$GITHUB_REF_NAME}"
+          echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
+          echo "SOURCE_BRANCH=$SOURCE_BRANCH" >> "$GITHUB_ENV"
+          echo "Experiment source: $SOURCE_BRANCH ($SOURCE_SHA)"
 
       - name: Configure Kaggle credentials
         env:
@@ -89,8 +107,8 @@ jobs:
           import json, os
           with open("dist/NOL-100/BUILD_INFO.json", "w", encoding="utf-8") as f:
               json.dump({
-                  "github_sha": os.environ["GITHUB_SHA"],
-                  "branch": os.environ["GITHUB_REF_NAME"],
+                  "github_sha": os.environ["SOURCE_SHA"],
+                  "branch": os.environ["SOURCE_BRANCH"],
               }, f, indent=2)
           PY
           (cd dist && zip -qr ../kaggle-source/NOL-100-v0.16-unified.zip NOL-100)
@@ -116,7 +134,7 @@ jobs:
           set -euo pipefail
           DATASET_ID="${KAGGLE_USERNAME,,}/nol-100-source"
           if kaggle datasets status "$DATASET_ID" >/dev/null 2>&1; then
-            kaggle datasets version -p kaggle-source -m "NOL source bundle from ${GITHUB_SHA}" -q -t -r skip
+            kaggle datasets version -p kaggle-source -m "NOL source bundle from ${SOURCE_SHA}" -q -t -r skip
           else
             kaggle datasets create -p kaggle-source -q -t -r skip
           fi
@@ -208,7 +226,7 @@ jobs:
               if "EXPECTED_SOURCE_SHA = 'LOCAL_SOURCE_SHA'" in joined:
                   joined = joined.replace(
                       "EXPECTED_SOURCE_SHA = 'LOCAL_SOURCE_SHA'",
-                      f"EXPECTED_SOURCE_SHA = '{os.environ['GITHUB_SHA']}'",
+                      f"EXPECTED_SOURCE_SHA = '{os.environ['SOURCE_SHA']}'",
                       1,
                   )
                   found_source_sha = True
