@@ -74,6 +74,9 @@ training:
     }
     assert set(test_report["starting_metrics"]) == set(test_report["metrics"])
     assert test_report["training_history"]
+    # Held-out-rule measurements are recorded during training for diagnosis only.
+    # They are not consumed by the optimizer or checkpoint-selection logic.
+    assert "test_held_out_rules" in test_report["training_history"][0]
     first_step = test_report["training_history"][0]
     assert first_step["optimizer_update_applied"] is True
     assert first_step["gradient_norm_pre_clip"] > 0
