@@ -73,7 +73,7 @@ Target configuration:
 | Gated update multiplier | 2 |
 | Local kernels | 3, 9, 27 |
 | Maximum model input | 1,024 positions |
-| Trainable parameters | **115,271,536** (with the unified constraint field enabled) |
+| Trainable parameters | **103,659,376** (with the unified constraint field enabled) |
 | Self-attention modules | **0** |
 
 The count is measured from the instantiated PyTorch module, not estimated from a formula.
@@ -128,7 +128,7 @@ The auxiliary field projects each layer state into a compact latent width (defau
 
 These names describe architectural hypotheses. In particular, the learned channels are not known semantic positive/negative labels, and conflict activation is not a proof of logical contradiction.
 
-The auxiliary field is low-rank to limit the parameter increase. With the 768-wide, 14-layer target, the expected parameter count is 115,271,536. The instantiated parameter-count tool is authoritative and must be run before profiling.
+The auxiliary field is low-rank to limit the parameter increase. With the 768-wide, 14-layer target, the expected parameter count is 103,659,376. The instantiated parameter-count tool is authoritative and must be run before profiling.
 
 ## Relational inference research utility
 
