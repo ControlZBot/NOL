@@ -442,16 +442,26 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
             grad_norm = torch.nn.utils.clip_grad_norm_(
                 model.parameters(), grad_clip
             )
-            if not torch.isfinite(torch.as_tensor(grad_norm)):
+            grad_norm_value = float(grad_norm)
+            if not math.isfinite(grad_norm_value):
                 optimizer.zero_grad(set_to_none=True)
                 raise FloatingPointError(f"non-finite gradient norm at step {step}")
+            if grad_norm_value <= 0.0:
+                optimizer.zero_grad(set_to_none=True)
+                raise FloatingPointError(f"zero gradient norm at step {step}; optimizer update would be a no-op")
+            scaler_scale_before = float(scaler.get_scale()) if hasattr(scaler, "get_scale") else 1.0
             scaler.step(optimizer)
             scaler.update()
+            scaler_scale_after = float(scaler.get_scale()) if hasattr(scaler, "get_scale") else scaler_scale_before
+            if amp and scaler_scale_after < scaler_scale_before:
+                raise FloatingPointError(f"AMP skipped optimizer update after overflow at step {step}")
             row = {
                 "step": step,
                 "learning_rate": lr,
                 "loss": sum(losses) / len(losses),
-                "gradient_norm": float(grad_norm),
+                "gradient_norm": grad_norm_value,
+                "amp_scale": scaler_scale_after,
+                "optimizer_update_applied": True,
                 "device": str(device),
                 "objective": f"strict_negative_{objective_name}",
             }
