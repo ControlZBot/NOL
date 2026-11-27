@@ -31,7 +31,7 @@ model:
   dim: 32
   n_layers: 2
   ffn_mult: 2
-  max_seq_len: 51
+  max_seq_len: 26
   local_kernels: [3, 5, 9]
   memory_eps: 1.0e-5
   dropout: 0.0
