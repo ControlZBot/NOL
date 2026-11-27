@@ -14,7 +14,7 @@ import numpy as np
 import torch
 
 from architecture.model import ModelConfig, NOLFieldNetwork
-from objectives.set_mass import sparse_negative_set_mass_loss
+from objectives.set_mass import sparse_negative_set_log_odds_loss
 
 
 def run_smoke(data_dir: str | Path, *, steps: int = 2, device: str = "cpu") -> dict:
@@ -48,7 +48,7 @@ def run_smoke(data_dir: str | Path, *, steps: int = 2, device: str = "cpu") -> d
     for _ in range(steps):
         optimizer.zero_grad(set_to_none=True)
         logits = model(inputs)
-        stats = sparse_negative_set_mass_loss(
+        stats = sparse_negative_set_log_odds_loss(
             logits, negative_ids, negative_mask, mass_budget=0.01
         )
         if not torch.isfinite(stats.loss):
@@ -80,6 +80,8 @@ def run_smoke(data_dir: str | Path, *, steps: int = 2, device: str = "cpu") -> d
         "losses": losses,
         "naps_uses_shared_transition": naps.uses_shared_transition,
         "naps_trajectory_shape": list(paths.shape),
+        "objective": "negative_set_log_odds",
+        "mass_budget": 0.01,
         "supervision": "explicit negative classes only; no positive target or reward",
     }
 
