@@ -30,9 +30,11 @@ on:
       - research/negative-provenance-v0.13
       - research/unified-nol-ecosystem-v0.16
       - research/current-source-audit
+      - research/procedural-full-vocabulary-constraints
     paths:
       - "notebooks/kaggle_train.ipynb"
       - "configs/**"
+      - "data/**"
       - "training/**"
       - "tools/**"
 
