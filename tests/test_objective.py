@@ -104,3 +104,20 @@ def test_adaptive_pressure_prioritizes_higher_probability_negative():
     weights = adaptive_negative_pressure_weights(logits, targets, mask)
     assert weights[0, 0] > weights[0, 1]
     assert weights[0, 0] > 1.0 > weights[0, 1]
+
+
+
+def test_singleton_pressure_weight_changes_negative_gradient_magnitude():
+    from objectives.negative import masked_log_probability_margin_loss
+    logits_a = torch.zeros(1, 1, 4, requires_grad=True)
+    logits_b = torch.zeros(1, 1, 4, requires_grad=True)
+    targets = torch.tensor([[2]])
+    mask = torch.tensor([[True]])
+    base_loss, _ = masked_log_probability_margin_loss(logits_a, targets, mask, margin=0.1)
+    weighted_loss, _ = masked_log_probability_margin_loss(
+        logits_b, targets, mask, margin=0.1,
+        position_weights=torch.tensor([[2.0]])
+    )
+    base_loss.backward()
+    weighted_loss.backward()
+    assert torch.allclose(logits_b.grad, logits_a.grad * 2.0, atol=1e-6)
