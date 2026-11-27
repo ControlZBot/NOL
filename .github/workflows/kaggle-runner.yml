@@ -85,6 +85,14 @@ jobs:
             --exclude '.git' --exclude '.pytest_cache' --exclude '__pycache__' \
             --exclude 'datasets' --exclude 'raw_text' --exclude 'runs' --exclude 'dist' \
             --exclude '*.pt' --exclude '*.npy' --exclude '*.npz' --exclude '*.jsonl'
+          python - <<'PY'
+          import json, os
+          with open("dist/NOL-100/BUILD_INFO.json", "w", encoding="utf-8") as f:
+              json.dump({
+                  "github_sha": os.environ["GITHUB_SHA"],
+                  "branch": os.environ["GITHUB_REF_NAME"],
+              }, f, indent=2)
+          PY
           (cd dist && zip -qr ../kaggle-source/NOL-100-v0.16-unified.zip NOL-100)
           python - <<'PY'
           import json, os
@@ -112,6 +120,30 @@ jobs:
           else
             kaggle datasets create -p kaggle-source -q -t -r skip
           fi
+
+          # Kaggle dataset create/version is asynchronous. Do not push a kernel
+          # while the previous dataset version is still the mounted version.
+          MAX_POLLS=60
+          READY=false
+          for attempt in $(seq 1 "$MAX_POLLS"); do
+            STATUS="$(kaggle datasets status "$DATASET_ID" --format json 2>&1 || true)"
+            echo "Kaggle source dataset status $attempt/$MAX_POLLS: $STATUS"
+            STATUS_LOWER="$(printf '%s' "$STATUS" | tr '[:upper:]' '[:lower:]')"
+            if printf '%s' "$STATUS_LOWER" | grep -Eq '(^|[^a-z])ready([^a-z]|$)'; then
+              READY=true
+              break
+            fi
+            if printf '%s' "$STATUS_LOWER" | grep -Eq 'processing_error|(^|[^a-z])error([^a-z]|$)'; then
+              echo "Kaggle source dataset version entered an error state."
+              exit 1
+            fi
+            sleep 10
+          done
+          if [[ "$READY" != "true" ]]; then
+            echo "Timed out waiting for the new Kaggle source dataset version to become ready."
+            exit 1
+          fi
+          echo "Verified Kaggle source dataset is ready before kernel submission."
           echo "NOL_SOURCE_DATASET_ID=$DATASET_ID" >> "$GITHUB_ENV"
 
       - name: Select bounded experiment and prepare Kaggle notebook
