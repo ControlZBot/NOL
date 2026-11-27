@@ -410,6 +410,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         "test_held_out_rules": evaluate_procedural(model, held_out_test, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
     }
     iterator = create_iterator_preserving_rng(loader)
+    consecutive_amp_overflows = 0
     with metrics_path.open("a", encoding="utf-8") as log:
         for step in range(start_step, max_steps):
             micro_batches = []
@@ -445,6 +446,54 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 maximum_forbidden_masses.append(float(stats.max_negative_mass.detach()))
                 active_fractions.append(float(stats.active_fraction.detach()))
             scaler.unscale_(optimizer)
+            # Detect AMP overflow before clipping: clip_grad_norm_ on Inf/NaN
+            # gradients can obscure which parameter first became non-finite.
+            nonfinite_gradient_names = [
+                name for name, parameter in model.named_parameters()
+                if parameter.grad is not None and not bool(torch.isfinite(parameter.grad).all())
+            ]
+            if nonfinite_gradient_names:
+                if amp:
+                    # GradScaler recorded the overflow during unscale_; step()
+                    # will skip the optimizer update and update() will back off
+                    # the scale. Never clip or apply contaminated gradients.
+                    scale_before = float(scaler.get_scale())
+                    scaler.step(optimizer)
+                    scaler.update()
+                    scale_after = float(scaler.get_scale())
+                    optimizer.zero_grad(set_to_none=True)
+                    row = {
+                        "step": step,
+                        "learning_rate": lr,
+                        "loss": sum(losses) / len(losses),
+                        "gradient_norm": None,
+                        "gradient_norm_pre_clip": None,
+                        "gradient_norm_post_clip": None,
+                        "gradient_group_norms": {},
+                        "nonfinite_gradient_parameters": nonfinite_gradient_names[:32],
+                        "nonfinite_gradient_parameter_count": len(nonfinite_gradient_names),
+                        "amp_scale_before": scale_before,
+                        "amp_scale": scale_after,
+                        "optimizer_update_applied": False,
+                        "skipped_due_to_amp_overflow": True,
+                        "device": str(device),
+                        "objective": f"strict_negative_{objective_name}",
+                    }
+                    log.write(json.dumps(row, sort_keys=True) + "\\n")
+                    log.flush()
+                    consecutive_amp_overflows += 1
+                    if scale_after >= scale_before or consecutive_amp_overflows >= 5:
+                        raise FloatingPointError(
+                            "repeated/non-recovering AMP overflow at step "
+                            f"{step}; non-finite gradients in {nonfinite_gradient_names[:12]}"
+                        )
+                    continue
+                optimizer.zero_grad(set_to_none=True)
+                raise FloatingPointError(
+                    f"non-finite FP32 gradients at step {step}: "
+                    f"{nonfinite_gradient_names[:12]}"
+                )
+            consecutive_amp_overflows = 0
             # Record where the learning signal is flowing before global clipping.
             gradient_groups = {
                 "embedding": lambda name: name.startswith("token_embedding."),
@@ -482,7 +531,11 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
             mean_loss_value = sum(losses) / len(losses)
             if not math.isfinite(grad_norm_value):
                 optimizer.zero_grad(set_to_none=True)
-                raise FloatingPointError(f"non-finite gradient norm at step {step}")
+                raise FloatingPointError(
+                    f"non-finite global gradient norm at step {step} despite "
+                    "all individual gradients passing the finiteness check; "
+                    "inspect gradient magnitude and clipping diagnostics"
+                )
             if grad_norm_value <= 0.0 and mean_loss_value > 0.0:
                 optimizer.zero_grad(set_to_none=True)
                 raise FloatingPointError(
