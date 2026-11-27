@@ -42,9 +42,15 @@ class ModelConfig:
             raise ValueError("dim must be >=16 and n_layers >=1")
         if self.ffn_mult < 1:
             raise ValueError("ffn_mult must be >=1")
-        self.local_kernels = tuple(self.local_kernels)
+        self.local_kernels = tuple(int(k) for k in self.local_kernels)
         if not self.local_kernels or any(k < 3 or k % 2 == 0 for k in self.local_kernels):
             raise ValueError("local_kernels must be non-empty odd integers >=3")
+        if tuple(sorted(set(self.local_kernels))) != self.local_kernels:
+            raise ValueError("local_kernels must be strictly increasing")
+        if not torch.isfinite(torch.tensor(float(self.memory_eps))) or self.memory_eps <= 0:
+            raise ValueError("memory_eps must be finite and positive")
+        if not torch.isfinite(torch.tensor(float(self.dropout))) or not 0.0 <= self.dropout < 1.0:
+            raise ValueError("dropout must be finite and in [0, 1)")
         if self.max_seq_len < 2:
             raise ValueError("max_seq_len must be >=2")
 
