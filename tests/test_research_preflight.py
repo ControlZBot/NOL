@@ -72,6 +72,27 @@ def test_research_preflight_rejects_missing_provenance_and_low_gradient():
     assert not report["checks"]["nonzero_profile_gradients"]
 
 
+
+def test_research_preflight_rejects_profile_schedule_or_objective_mismatch():
+    config, dataset, profile = _fixtures()
+    profile["microbatch_size"] = 2
+    report = assess_preflight(config, dataset, profile, "abc")
+    assert report["status"] == "NO_GO"
+    assert not report["checks"]["microbatch_size_match"]
+
+    config, dataset, profile = _fixtures()
+    profile["amp_enabled"] = False
+    report = assess_preflight(config, dataset, profile, "abc")
+    assert report["status"] == "NO_GO"
+    assert not report["checks"]["amp_setting_match"]
+
+    config, dataset, profile = _fixtures()
+    profile["objective"] = {"name": "unlikelihood"}
+    report = assess_preflight(config, dataset, profile, "abc")
+    assert report["status"] == "NO_GO"
+    assert not report["checks"]["objective_match"]
+
+
 def test_parameter_counter_matches_config_without_materializing_weights():
     from tools.research_preflight import configured_parameter_count
     config = {"model": {
