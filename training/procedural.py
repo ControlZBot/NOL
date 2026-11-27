@@ -456,17 +456,24 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 "feed_forward": lambda name: any(part in name for part in (".ff_gate.", ".ff_value.", ".ff_output.")),
                 "normalization": lambda name: "norm." in name,
             }
-            group_squared_norms = {name: 0.0 for name in gradient_groups}
+            group_squared_norms = {
+                name: torch.zeros((), device=device, dtype=torch.float32)
+                for name in gradient_groups
+            }
             for parameter_name, parameter in model.named_parameters():
                 if parameter.grad is None:
                     continue
                 for group_name, matches in gradient_groups.items():
                     if matches(parameter_name):
-                        group_squared_norms[group_name] += float(
-                            parameter.grad.detach().float().square().sum()
+                        group_squared_norms[group_name] = (
+                            group_squared_norms[group_name]
+                            + parameter.grad.detach().float().square().sum()
                         )
+            # Synchronize once per group, not once per parameter, to avoid
+            # turning diagnostic logging into hundreds of GPU sync points.
             group_gradient_norms = {
-                name: math.sqrt(value) for name, value in group_squared_norms.items()
+                name: float(value.sqrt().cpu())
+                for name, value in group_squared_norms.items()
             }
             grad_norm = torch.nn.utils.clip_grad_norm_(
                 model.parameters(), grad_clip
