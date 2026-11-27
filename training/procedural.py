@@ -592,6 +592,11 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
             if eval_every > 0 and (step + 1) % eval_every == 0:
                 row["train"] = evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget, objective_name=objective_name)
                 row["validation"] = evaluate_procedural(model, validation, batch_size, device, mass_budget=mass_budget, objective_name=objective_name)
+                # Evaluation only: never used for gradients, optimizer control, or checkpoint selection.
+                row["test_held_out_rules"] = evaluate_procedural(
+                    model, held_out_test, batch_size, device,
+                    mass_budget=mass_budget, objective_name=objective_name,
+                )
             log.write(json.dumps(row, sort_keys=True) + "\n")
             log.flush()
             if int(training.get("save_every", 0)) > 0 and (step + 1) % int(training["save_every"]) == 0:
