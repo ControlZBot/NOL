@@ -1,0 +1,277 @@
+name: NOL Kaggle experiment runner
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "auto selects profile without a research dataset, or smoke when one is supplied"
+        type: choice
+        required: true
+        default: auto
+        options:
+          - auto
+          - profile
+          - smoke
+          - procedural
+          - train
+          - collect
+      research_dataset_id:
+        description: "Optional Kaggle dataset ID containing the reviewed NOL corpus (owner/slug)"
+        type: string
+        required: false
+      confirm_full_training:
+        description: "Required acknowledgement before the 10,000-step target run"
+        type: boolean
+        required: true
+        default: false
+  push:
+    branches:
+      - automation/kaggle-profile-runner
+      - research/negative-provenance-v0.13
+      - research/unified-nol-ecosystem-v0.16
+      - research/current-source-audit
+    paths:
+      - "notebooks/kaggle_train.ipynb"
+      - "configs/**"
+      - "training/**"
+      - "tools/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nol-kaggle-experiment
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      REQUESTED_MODE: ${{ inputs.mode || 'auto' }}
+      RESEARCH_DATASET_ID: ${{ inputs.research_dataset_id || '' }}
+      CONFIRM_FULL_TRAINING: ${{ inputs.confirm_full_training || 'false' }}
+    steps:
+      - name: Check out NOL
+        uses: actions/checkout@v4
+
+      - name: Configure Kaggle credentials
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$KAGGLE_USERNAME" || { echo "Missing KAGGLE_USERNAME secret"; exit 1; }
+          test -n "$KAGGLE_API_TOKEN" || { echo "Missing KAGGLE_API_TOKEN secret; create a Kaggle API token and add it as a repository Actions secret."; exit 1; }
+          mkdir -p "$HOME/.kaggle"
+          printf '%s' "$KAGGLE_API_TOKEN" > "$HOME/.kaggle/access_token"
+          chmod 600 "$HOME/.kaggle/access_token"
+          echo "Kaggle API-token authentication configured."
+          echo "KAGGLE_USERNAME=$KAGGLE_USERNAME" >> "$GITHUB_ENV"
+
+      - name: Install Kaggle CLI
+        run: python -m pip install --disable-pip-version-check --quiet kaggle
+
+      - name: Build private source bundle
+        if: env.REQUESTED_MODE != 'collect'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/NOL-100 kaggle-source
+          rsync -a ./ dist/NOL-100/ \
+            --exclude '.git' --exclude '.pytest_cache' --exclude '__pycache__' \
+            --exclude 'datasets' --exclude 'raw_text' --exclude 'runs' --exclude 'dist' \
+            --exclude '*.pt' --exclude '*.npy' --exclude '*.npz' --exclude '*.jsonl'
+          (cd dist && zip -qr ../kaggle-source/NOL-100-v0.16-unified.zip NOL-100)
+          python - <<'PY'
+          import json, os
+          username = os.environ["KAGGLE_USERNAME"].lower()
+          metadata = {
+              "title": "NOL-100 Private Source Bundle",
+              "subtitle": "Private source archive for controlled NOL experiments",
+              "description": "Private source bundle for the NOL research project. Not intended for public redistribution.",
+              "id": f"{username}/nol-100-source",
+              "licenses": [{"name": "other"}],
+              "resources": [{"path": "NOL-100-v0.16-unified.zip", "description": "Unified NOL v0.16 source archive"}]
+          }
+          with open("kaggle-source/dataset-metadata.json", "w", encoding="utf-8") as f:
+              json.dump(metadata, f, indent=2)
+          PY
+
+      - name: Publish or update private source dataset
+        if: env.REQUESTED_MODE != 'collect'
+        shell: bash
+        run: |
+          set -euo pipefail
+          DATASET_ID="${KAGGLE_USERNAME,,}/nol-100-source"
+          if kaggle datasets status "$DATASET_ID" >/dev/null 2>&1; then
+            kaggle datasets version -p kaggle-source -m "NOL source bundle from ${GITHUB_SHA}" -q -t -r skip
+          else
+            kaggle datasets create -p kaggle-source -q -t -r skip
+          fi
+          echo "NOL_SOURCE_DATASET_ID=$DATASET_ID" >> "$GITHUB_ENV"
+
+      - name: Select bounded experiment and prepare Kaggle notebook
+        shell: bash
+        run: |
+          set -euo pipefail
+          MODE="$REQUESTED_MODE"
+          if [[ "$MODE" == "auto" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then MODE="procedural"
+            elif [[ -n "$RESEARCH_DATASET_ID" ]]; then MODE="smoke"
+            else MODE="profile"; fi
+          fi
+          case "$MODE" in
+            profile)
+              [[ -z "$RESEARCH_DATASET_ID" ]] || echo "Profile mode ignores the research dataset input."
+              KAGGLE_TIMEOUT=1800
+              ;;
+            smoke)
+              [[ -n "$RESEARCH_DATASET_ID" ]] || { echo "Smoke mode requires research_dataset_id."; exit 1; }
+              KAGGLE_TIMEOUT=3600
+              ;;
+            procedural)
+              KAGGLE_TIMEOUT=3600
+              ;;
+            train)
+              [[ -n "$RESEARCH_DATASET_ID" ]] || { echo "Training requires research_dataset_id."; exit 1; }
+              [[ "$CONFIRM_FULL_TRAINING" == "true" ]] || { echo "Full target training is approval-gated; set confirm_full_training=true."; exit 1; }
+              # Kaggle documents a maximum 12-hour GPU notebook session.
+              # The GitHub job submits and exits; collection is a separate dispatch.
+              KAGGLE_TIMEOUT=43200
+              ;;
+            collect)
+              echo "SELECTED_MODE=collect" >> "$GITHUB_ENV"
+              echo "KAGGLE_TIMEOUT=0" >> "$GITHUB_ENV"
+              exit 0
+              ;;
+            *)
+              echo "Unsupported mode: $MODE"
+              exit 1
+              ;;
+          esac
+          echo "SELECTED_MODE=$MODE" >> "$GITHUB_ENV"
+          echo "KAGGLE_TIMEOUT=$KAGGLE_TIMEOUT" >> "$GITHUB_ENV"
+          export SELECTED_MODE="$MODE"
+          export KAGGLE_TIMEOUT="$KAGGLE_TIMEOUT"
+          mkdir -p kaggle-kernel
+          cp notebooks/kaggle_train.ipynb kaggle-kernel/kaggle_train.ipynb
+          python - <<'PY'
+          import json, os
+          path = "kaggle-kernel/kaggle_train.ipynb"
+          with open(path, encoding="utf-8") as f:
+              notebook = json.load(f)
+          mode = os.environ["SELECTED_MODE"]
+          notebook_mode = "target" if mode == "train" else mode
+          for cell in notebook["cells"]:
+              if cell.get("cell_type") != "code":
+                  continue
+              source = cell.get("source", [])
+              joined = "".join(source)
+              if "RUN_MODE = 'profile'" in joined:
+                  joined = joined.replace("RUN_MODE = 'profile'", f"RUN_MODE = '{notebook_mode}'", 1)
+                  cell["source"] = joined.splitlines(keepends=True)
+                  break
+          else:
+              raise RuntimeError("Could not locate RUN_MODE selector in Kaggle notebook.")
+          with open(path, "w", encoding="utf-8") as f:
+              json.dump(notebook, f, indent=1)
+          username = os.environ["KAGGLE_USERNAME"].lower()
+          datasets = [os.environ["NOL_SOURCE_DATASET_ID"]]
+          research = os.environ.get("RESEARCH_DATASET_ID", "").strip()
+          if mode in {"smoke", "train"}:
+              if "/" not in research:
+                  raise RuntimeError("research_dataset_id must use owner/slug format.")
+              datasets.append(research)
+          metadata = {
+              "id": f"{username}/nol-100-runner",
+              "title": "NOL-100 Runner",
+              "code_file": "kaggle_train.ipynb",
+              "language": "python",
+              "kernel_type": "notebook",
+              "is_private": "true",
+              "enable_gpu": "true",
+              "enable_internet": "true",
+              "dataset_sources": datasets,
+              "competition_sources": [],
+              "kernel_sources": [],
+              "model_sources": []
+          }
+          with open("kaggle-kernel/kernel-metadata.json", "w", encoding="utf-8") as f:
+              json.dump(metadata, f, indent=2)
+          PY
+          echo "Selected NOL experiment: $MODE"
+
+      - name: Submit Kaggle run
+        if: env.SELECTED_MODE != 'collect'
+        shell: bash
+        run: |
+          set -euo pipefail
+          kaggle kernels push -p kaggle-kernel --timeout "$KAGGLE_TIMEOUT"
+
+      - name: Wait for Kaggle completion
+        if: env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'collect'
+        shell: bash
+        run: |
+          set -euo pipefail
+          KERNEL_ID="${KAGGLE_USERNAME,,}/nol-100-runner"
+          MAX_POLLS=$((KAGGLE_TIMEOUT / 60 + 15))
+          for attempt in $(seq 1 "$MAX_POLLS"); do
+            STATUS="$(kaggle kernels status "$KERNEL_ID" 2>&1 || true)"
+            echo "Kaggle status check $attempt: $STATUS"
+            if echo "$STATUS" | grep -Eiq 'complete'; then
+              exit 0
+            fi
+            if echo "$STATUS" | grep -Eiq 'error|failed|cancel'; then
+              echo "Kaggle run ended unsuccessfully."
+              exit 1
+            fi
+            sleep 60
+          done
+          echo "Timed out waiting for Kaggle status."
+          exit 1
+
+      - name: Verify Kaggle run completed before collecting
+        if: env.SELECTED_MODE == 'collect'
+        shell: bash
+        run: |
+          set -euo pipefail
+          KERNEL_ID="${KAGGLE_USERNAME,,}/nol-100-runner"
+          STATUS="$(kaggle kernels status "$KERNEL_ID" 2>&1)"
+          echo "Kaggle status before collection: $STATUS"
+          if ! echo "$STATUS" | grep -Eiq 'complete'; then
+            echo "The latest Kaggle run is not complete; refusing to collect partial outputs."
+            exit 1
+          fi
+
+      - name: Download compact evaluation report only
+        if: always() && env.SELECTED_MODE != 'train'
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p kaggle-output
+          python - <<'PY'
+          import os
+          from kaggle.api.kaggle_api_extended import KaggleApi
+
+          api = KaggleApi()
+          api.authenticate()
+          kernel_id = f"{os.environ['KAGGLE_USERNAME'].lower()}/nol-100-runner"
+          downloaded = api.kernels_output(
+              kernel_id,
+              path="kaggle-output",
+              file_pattern=r"test_report[.]json$",
+              quiet=False,
+          )
+          print("Selected Kaggle evaluation output:", downloaded)
+          PY
+
+      - name: Upload experiment outputs
+        if: always() && env.SELECTED_MODE != 'train'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nol-kaggle-${{ github.run_id }}
+          path: kaggle-output/
+          if-no-files-found: warn
+          retention-days: 14
