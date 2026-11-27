@@ -34,6 +34,6 @@ training:
   save_every: 150
   grad_clip: 1.0
   num_workers: 0
-  amp: true
+  amp: false  # FP32 diagnostic after observed FP16 gradient overflow
   require_cuda: true
   output_dir: runs/nol_procedural_gpu_2026_11_27
