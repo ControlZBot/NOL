@@ -218,6 +218,7 @@ def write_dataset(output_dir: str | Path, *, seed: int = 1337, per_rule: int = 1
         np.save(root / f"negative_id_mask_{split}.npy", sparse_mask)
         summary["splits"][split] = {
             "tasks": len(rows),
+            "samples": len(rows),
             "sequence_length": seq_len,
             "max_negatives_per_position": max_negatives,
             "training_file": train_path.name,
