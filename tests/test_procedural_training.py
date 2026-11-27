@@ -102,7 +102,7 @@ def test_procedural_dataset_rejects_a_label_that_violates_its_rule(tmp_path):
         int(value) for value in ids[row, -1][masks[row, -1]]
     )
     (tmp_path / "constraints_train.jsonl").write_text(
-        "\\n".join(json.dumps(item, sort_keys=True) for item in metadata) + "\\n"
+        "\n".join(json.dumps(item, sort_keys=True) for item in metadata) + "\n"
     )
     np.save(tmp_path / "negative_class_ids_train.npy", ids)
     with pytest.raises(ValueError, match="violates no rule"):
