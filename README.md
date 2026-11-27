@@ -1,0 +1,2 @@
+# NOL
+Negative only learning.
