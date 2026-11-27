@@ -85,3 +85,12 @@ def test_ncfn_exposes_real_activation_trace_and_feature_intervention():
     )
     assert result["feature_delta_rms"] >= 0.0
     assert result["logit_delta_rms"] >= 0.0
+
+
+
+def test_naps_activation_summary_keeps_per_branch_step_deltas():
+    module = NAPSPathwaySearch(NAPSConfig(dim=16, steps=3, branches=4))
+    trajectory = module(torch.randn(2, 5, 16))
+    summary = module.activation_summary(trajectory)
+    assert summary["mean"].shape == (4, 2, 4)
+    assert summary["step_delta_rms"].shape == (3, 2, 4)
