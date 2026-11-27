@@ -51,3 +51,25 @@ def test_full_target_run_requires_explicit_confirmation():
     assert "confirm_full_training" in workflow_text
     assert 'CONFIRM_FULL_TRAINING" == "true"' in workflow_text
     assert 'MODE="profile"' in workflow_text
+
+def test_long_training_submission_is_detached_and_collect_mode_is_guarded():
+    workflow_text = (ROOT / ".github" / "workflows" / "kaggle-runner.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(workflow_text)
+    steps = workflow["jobs"]["run"]["steps"]
+    by_name = {step["name"]: step for step in steps}
+
+    assert "          - collect" in workflow_text
+    assert "KAGGLE_TIMEOUT=43200" in workflow_text
+    assert by_name["Wait for Kaggle completion"]["if"] == (
+        "env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'collect'"
+    )
+    assert by_name["Download Kaggle outputs"]["if"] == (
+        "always() && env.SELECTED_MODE != 'train'"
+    )
+    assert by_name["Verify Kaggle run completed before collecting"]["if"] == (
+        "env.SELECTED_MODE == 'collect'"
+    )
+    assert "refusing to collect partial outputs" in by_name[
+        "Verify Kaggle run completed before collecting"
+    ]["run"]
+
