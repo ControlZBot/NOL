@@ -24,11 +24,13 @@ jobs:
         uses: actions/checkout@v4
       - name: Build source bundle
         run: |
-          mkdir -p dist
-          zip -r dist/NOL-100-v0.13-provenance.zip . \
-            -x '.git/*' '.pytest_cache/*' '**/__pycache__/*' \
-               'datasets/*' 'raw_text/*' 'runs/*' 'dist/*' \
-               '*.pt' '*.npy' '*.npz' '*.jsonl'
+          mkdir -p dist/NOL-100
+          rsync -a ./ dist/NOL-100/ \
+            --exclude '.git' --exclude '.pytest_cache' --exclude '__pycache__' \
+            --exclude 'datasets' --exclude 'raw_text' --exclude 'runs' --exclude 'dist' \
+            --exclude '*.pt' --exclude '*.npy' --exclude '*.npz' --exclude '*.jsonl'
+          cd dist
+          zip -qr NOL-100-v0.13-provenance.zip NOL-100
       - name: Upload Kaggle bundle
         uses: actions/upload-artifact@v4
         with:
