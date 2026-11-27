@@ -21,7 +21,7 @@ def sample_bytes(model, history, config, device, generator, max_new_bytes,
                  temperature, top_k):
     """Autoregressively sample a bounded byte continuation."""
     sequence = torch.tensor(
-        [[256, *history[-config.max_seq_len:]]],
+        [[256, *history[-max(0, config.max_seq_len - 1):]]],
         dtype=torch.long,
         device=device,
     )
@@ -89,7 +89,7 @@ def main():
                 print("Session ended.")
                 break
             history.extend(b"\nUser: " + user_text.encode("utf-8") + b"\nAssistant:")
-            history = history[-config.max_seq_len:]
+            history = history[-max(0, config.max_seq_len - 1):]
             generated = sample_bytes(
                 model, history, config, device, generator,
                 args.max_new_bytes, args.temperature, args.top_k,
