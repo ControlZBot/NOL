@@ -1,4 +1,4 @@
-"""Strict go/no-go gate for the first 99.76M NOL research run."""
+"""Strict go/no-go gate for the unified 103.66M NOL research target."""
 import argparse
 import hashlib
 import json
@@ -11,7 +11,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-EXPECTED_TARGET_PARAMETERS = 99_761_664
+EXPECTED_TARGET_PARAMETERS = 103_659_376
 
 
 def configured_parameter_count(config):
