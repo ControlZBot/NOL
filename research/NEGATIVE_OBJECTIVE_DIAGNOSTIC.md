@@ -83,3 +83,29 @@ The procedural trainer now rejects zero-gradient steps and records AMP scale/upd
 
 
 The archived step trace also shows abrupt update instability: gradient norms rose from 0.48 at step 0 to 14.30 at step 6, then fell to 0.00228 at step 7 as the batch loss jumped to 4.605 (the near-saturated forbidden-mass ceiling). This supports reducing the procedural diagnostic peak learning rate from 1e-4 to 3e-5 and extending warmup from 20 to 30 steps for the next log-odds run. This is a conservative optimization adjustment motivated by the observed trace, not a proven fix; the next run must log gradient norms and forbidden/legal mass together.
+
+## Next controlled diagnostic: balanced rule recombination
+
+Run #28 established that the log-odds objective can make gradual progress without the
+old global-softmax saturation failure, but the original dataset used only three seen
+step-size pairs. The next diagnostic changes the procedural rule split while retaining
+the same optimizer-step budget, model, objective, and approximately the same sample
+count.
+
+- Seen pairs: (1,2), (2,3), (3,4), (4,5), (5,6), (1,6).
+- Held-out pairs: (1,3), (2,4), (3,5), (4,6), (1,5), (2,6).
+- Every primitive step value 1 through 6 occurs exactly twice in each group.
+- Train, validation, and in-distribution test each contain 6 × 32 = 192 examples;
+  held-out-rule test also contains 6 × 32 = 192 examples.
+- This matches the prior 192-example training-set size while doubling the number
+  of seen rule signatures from three to six.
+- The objective remains strict negative-only negative_set_log_odds; no positive
+  target, answer path, reward, or cross-entropy is added.
+- Held-out-rule metrics are now recorded at every evaluation interval. They are
+  evaluation-only and must not affect gradients, optimizer settings, or checkpoint
+  selection.
+
+This is a controlled test of whether broader exposure to primitive rule values and
+more seen combinations improves transfer to unseen pairings. It is not evidence of
+general reasoning or language learning. Do not launch the GPU run until CI passes
+and the user explicitly authorizes it.
