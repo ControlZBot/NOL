@@ -272,3 +272,19 @@ def test_seen_rule_splits_have_disjoint_contexts_and_heldout_rules_are_separate(
     assert contexts["validation"].isdisjoint(contexts["test"])
     assert signatures["train"] == signatures["validation"] == signatures["test"]
     assert signatures["train"].isdisjoint(signatures["held_out_test"])
+
+
+def test_procedural_dataset_rejects_duplicate_contexts_within_a_split(tmp_path):
+    write_dataset(tmp_path, seed=41, per_rule=2)
+    tokens_path = tmp_path / "tokens_train.npy"
+    tokens = np.load(tokens_path)
+    tokens[1] = tokens[0]
+    np.save(tokens_path, tokens)
+    metadata_path = tmp_path / "constraints_train.jsonl"
+    metadata = [json.loads(line) for line in metadata_path.read_text().splitlines()]
+    metadata[1]["context"] = metadata[0]["context"]
+    metadata_path.write_text(
+        "\\n".join(json.dumps(item, sort_keys=True) for item in metadata) + "\\n"
+    )
+    with pytest.raises(ValueError, match="duplicate procedural context"):
+        ProceduralNegativeDataset(tmp_path, "train")
