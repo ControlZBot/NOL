@@ -24,6 +24,56 @@ from evaluation.diagnostics import field_diagnostics
 from data.audit import audit_dataset, sha256_file
 
 
+
+
+
+def compute_negative_rarity_difficulty(dataset, output_vocab_size: int, chunk_size: int = 8192):
+    """Compute per-row negative-byte rarity without materializing full memmaps."""
+    if chunk_size < 1:
+        raise ValueError("chunk_size must be positive")
+    row_count = len(dataset)
+    class_counts = np.zeros(output_vocab_size, dtype=np.int64)
+    total_marked = 0
+
+    # First pass builds global class frequencies using bounded temporary arrays.
+    for start in range(0, row_count, chunk_size):
+        end = min(row_count, start + chunk_size)
+        masks = np.asarray(dataset.masks[start:end], dtype=np.bool_)
+        tokens = np.asarray(dataset.tokens[start:end], dtype=np.uint16)
+        local_rows, positions = np.nonzero(masks)
+        marked_ids = tokens[local_rows, positions].astype(np.int64, copy=False)
+        if marked_ids.size and bool(((marked_ids < 0) | (marked_ids >= output_vocab_size)).any()):
+            raise ValueError("curriculum found a marked target outside the byte output vocabulary")
+        class_counts += np.bincount(marked_ids, minlength=output_vocab_size)
+        total_marked += int(marked_ids.size)
+
+    if total_marked == 0:
+        raise ValueError("curriculum cannot rank a dataset with no marked negative targets")
+
+    row_scores = np.zeros(row_count, dtype=np.float64)
+    row_counts = np.zeros(row_count, dtype=np.int64)
+
+    # Second pass converts each marked target's global frequency into a rarity score.
+    for start in range(0, row_count, chunk_size):
+        end = min(row_count, start + chunk_size)
+        masks = np.asarray(dataset.masks[start:end], dtype=np.bool_)
+        tokens = np.asarray(dataset.tokens[start:end], dtype=np.uint16)
+        local_rows, positions = np.nonzero(masks)
+        marked_ids = tokens[local_rows, positions].astype(np.int64, copy=False)
+        frequencies = (class_counts[marked_ids] + 1.0) / (total_marked + output_vocab_size)
+        rarity = -np.log(frequencies)
+        row_scores[start:end] = np.bincount(
+            local_rows, weights=rarity, minlength=end - start
+        )
+        row_counts[start:end] = np.bincount(local_rows, minlength=end - start)
+
+    difficulty = np.divide(
+        row_scores, np.maximum(row_counts, 1), dtype=np.float64
+    )
+    difficulty[row_counts == 0] = np.inf
+    return difficulty.tolist()
+
+
 class NegativeDataset(Dataset):
     def __init__(self, data_dir, split="train"):
         root = Path(data_dir)
@@ -152,22 +202,11 @@ def main():
     curriculum_cfg = training_cfg.get("constraint_curriculum", {})
     if curriculum_cfg.get("enabled", False):
         # Rank samples by the average rarity of their explicitly marked negative
-        # byte IDs. This remains informative under first_divergence, where each
-        # sample generally has exactly one marked position.
-        masks_array = np.asarray(train_dataset.masks, dtype=np.bool_)
-        tokens_array = np.asarray(train_dataset.tokens, dtype=np.int64)
-        row_indices, position_indices = np.nonzero(masks_array)
-        marked_ids = tokens_array[row_indices, position_indices]
-        if marked_ids.size and bool(((marked_ids < 0) | (marked_ids >= model_config.output_vocab_size)).any()):
-            raise ValueError("curriculum found a marked target outside the byte output vocabulary")
-        counts = np.bincount(marked_ids, minlength=model_config.output_vocab_size)
-        frequencies = (counts[marked_ids] + 1.0) / (marked_ids.size + model_config.output_vocab_size)
-        rarity = -np.log(frequencies)
-        row_scores = np.bincount(row_indices, weights=rarity, minlength=len(train_dataset))
-        row_counts = np.bincount(row_indices, minlength=len(train_dataset))
-        difficulty_values = np.divide(row_scores, np.maximum(row_counts, 1))
-        difficulty_values[row_counts == 0] = np.inf
-        difficulty = difficulty_values.tolist()
+        # byte IDs. Process the memmaps in bounded chunks to avoid allocating
+        # multi-hundred-megabyte int64 copies of the full target dataset.
+        difficulty = compute_negative_rarity_difficulty(
+            train_dataset, model_config.output_vocab_size
+        )
         sampler = ConstraintCurriculumSampler(
             train_dataset, difficulty, generator=loader_generator,
             initial_fraction=curriculum_cfg.get("initial_fraction", 0.25),
