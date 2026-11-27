@@ -67,9 +67,7 @@ def compute_negative_rarity_difficulty(dataset, output_vocab_size: int, chunk_si
         )
         row_counts[start:end] = np.bincount(local_rows, minlength=end - start)
 
-    difficulty = np.divide(
-        row_scores, np.maximum(row_counts, 1), dtype=np.float64
-    )
+    difficulty = row_scores / np.maximum(row_counts, 1)
     difficulty[row_counts == 0] = np.inf
     return difficulty.tolist()
 
