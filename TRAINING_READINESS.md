@@ -26,7 +26,7 @@ This change improves context alignment but does not establish semantic invalidit
 3. **Completed source manifest.** Every selected text needs its source URL, access date, rights status, reviewer role, review date, jurisdiction, and evidence in sources.csv.
 4. **Research dataset.** Prepare the 1,024-byte dataset with --negative_position_policy first_divergence, then pass the strict data.audit gate. The audit must report reviewed provenance and document-level split integrity.
 5. **Real-corpus smoke and recovery.** Run a short job using the prepared corpus, verify validation and diagnostics, save a checkpoint, resume it, and confirm the run contract matches.
-6. **Full-run estimate.** Use measured optimizer-step time and the intended runtime limits to determine whether the 10,000-step run can complete and how checkpoints will be preserved.
+6. **Full-run estimate.** Use measured optimizer-step time for a compute-only lower bound, then separately measure or budget validation, checkpoint serialization, data loading, startup, and accelerator-session interruptions before deciding whether the 10,000-step run can complete.
 
 ## Baseline target configuration
 
