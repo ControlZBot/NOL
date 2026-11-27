@@ -224,6 +224,7 @@ def main():
     scaler = make_grad_scaler(use_amp)
     geometry_cfg = training_cfg.get("gradient_geometry", {})
     geometry_tracker = GradientGeometryTracker(geometry_cfg.get("chunks", 16)) if geometry_cfg.get("enabled", False) else None
+    geometry_interval = max(1, int(geometry_cfg.get("interval", 25)))
 
     dataset_audit_sha256 = __import__("hashlib").sha256(
         json.dumps(dataset_audit, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -361,7 +362,8 @@ def main():
             scaler.unscale_(optimizer)
             if not all(torch.isfinite(torch.tensor(value)) for value in losses):
                 raise FloatingPointError(f"non-finite objective at step {step}; optimizer step aborted")
-            geometry_metrics = geometry_tracker.observe(model) if geometry_tracker is not None else {}
+            geometry_metrics = (geometry_tracker.observe(model)
+                                if geometry_tracker is not None and step % geometry_interval == 0 else {})
             gradient_norm = torch.nn.utils.clip_grad_norm_(
                 model.parameters(), float(training_cfg.get("grad_clip", 1.0))
             )
