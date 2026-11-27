@@ -148,13 +148,14 @@ jobs:
           with open(path, encoding="utf-8") as f:
               notebook = json.load(f)
           mode = os.environ["SELECTED_MODE"]
+          notebook_mode = "target" if mode == "train" else mode
           for cell in notebook["cells"]:
               if cell.get("cell_type") != "code":
                   continue
               source = cell.get("source", [])
               joined = "".join(source)
               if "RUN_MODE = 'profile'" in joined:
-                  joined = joined.replace("RUN_MODE = 'profile'", f"RUN_MODE = '{mode}'", 1)
+                  joined = joined.replace("RUN_MODE = 'profile'", f"RUN_MODE = '{notebook_mode}'", 1)
                   cell["source"] = joined.splitlines(keepends=True)
                   break
           else:
