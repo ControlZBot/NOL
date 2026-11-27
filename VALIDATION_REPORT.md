@@ -1,12 +1,22 @@
-# NOL-100 v0.11 validation report
+# NOL-100 v0.12 validation report
 
-- Automated tests: 66 passed.
-- Python compileall: passed.
-- Kaggle notebook JSON: parsed successfully (11 cells).
-- Research preflight regression: a deliberately undersized model is rejected even when a profile report falsely claims the target parameter count.
-- GPU profiler: `--require_cuda` rejects CPU fallback.
-- Archive integrity: verified after packaging.
+## Automated validation
+
+- 69 automated tests passed.
+- Python compilation passed.
+- The configured target instantiated with 99,761,664 trainable parameters and zero self-attention modules.
+- The data audit verifies the selected negative-position policy and per-sample mask alignment.
+
+## End-to-end smoke run
+
+A 20-step CPU smoke run completed using the reduced 250,176-parameter, 256-byte configuration and six synthetic fixture documents. Dataset preparation, data audit, optimizer updates, in-distribution and held-out-corruption validation, checkpoint writing, and final test reporting all completed.
+
+This run verifies software execution only. The documents were synthetic fixtures, the model was the reduced smoke architecture, and the resulting metrics are not evidence of language capability.
 
 ## Not performed
 
-No actual Kaggle GPU or TPU was available in this local development environment. No 99.76M target accelerator profile, eight-core TPU run, real-corpus training, or full research run is claimed. The corpus candidate list remains unreviewed and cannot pass the research data gate.
+No rights-reviewed research corpus, full-scale 99,761,664-parameter training run, actual Kaggle GPU profile, TPU profile, or capability result has been produced. The 31-entry candidate register still has zero completed rights reviews.
+
+## Interpretation
+
+The first-divergence policy ensures every supervised byte is scored under the original prefix preceding that byte. It does not prove that the substituted byte is semantically invalid. That label-validity question remains open.

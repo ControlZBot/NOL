@@ -49,3 +49,8 @@ For Kaggle, upload the raw-text directory as a Kaggle Dataset input, or prepare 
 ### Cross-document splice negatives
 
 When a split contains multiple independent documents, the `splice` corruption family now draws its donor byte segment from a different document within the same split. The donor document is never taken from another split. If a split contains only one document, the generator falls back to a within-document donor and records `splice_is_cross_document: false`. Metadata records the donor identity/hash and offset for provenance; the training arrays still contain only corrupted bytes and negative masks.
+
+
+## Negative-position policy
+
+The research configuration uses `--negative_position_policy first_divergence`. For each corrupted sequence, only the earliest changed byte is marked. All bytes before that position are unchanged, so the model scores the marked candidate under the original source prefix. `all_changed` is retained as a comparison option; it marks every changed byte, including positions whose preceding context may already contain corruption. Neither policy proves that a replacement byte is semantically invalid.

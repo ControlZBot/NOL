@@ -57,7 +57,7 @@ The data pipeline splits source documents before generating corrupted sequences.
 - **Training:** byte substitution, repetition, and splicing.
 - **Held-out evaluation:** shuffling and reversal.
 
-The training input consists of corrupted byte sequences and aligned negative masks, with metadata used to track source and donor provenance. Clean source text is used by the preparation process to construct examples; it is not supplied to the optimizer as a positive next-token target.
+The training input consists of corrupted byte sequences and aligned negative masks, with metadata used to track source and donor provenance. The default research mask marks only the first changed byte in each sequence, so its prediction context remains identical to the original source prefix. Clean source text is used by the preparation process to construct examples; it is not supplied to the optimizer as a positive next-token target.
 
 A byte-level change is not necessarily an invalid continuation in every context. These corruption operations create controlled negative examples, but they do not establish semantic invalidity on their own. The quality and context-dependence of negative labels are therefore important parts of the research.
 

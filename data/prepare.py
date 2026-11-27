@@ -70,9 +70,11 @@ def split_documents(docs, seed):
     }
 
 
-def write_split(out_dir, name, docs, sample_count, seq_len, seed, families):
+def write_split(out_dir, name, docs, sample_count, seq_len, seed, families, negative_position_policy="first_divergence"):
+    if negative_position_policy not in {"first_divergence", "all_changed"}:
+        raise ValueError("negative_position_policy must be first_divergence or all_changed")
     if sample_count <= 0:
-        return {"samples": 0, "families": list(families)}
+        return {"samples": 0, "families": list(families), "negative_position_policy": negative_position_policy}
     if not docs:
         raise ValueError(f"No documents available for split {name}")
 
@@ -112,7 +114,14 @@ def write_split(out_dir, name, docs, sample_count, seq_len, seed, families):
             negative_mask = np.zeros(seq_len + 1, dtype=np.uint8)
             sample[0] = BOS
             sample[1:] = np.frombuffer(corrupted, dtype=np.uint8).astype(np.uint16)
-            negative_mask[1:] = np.frombuffer(bytes(byte_mask), dtype=np.uint8)
+            changed_positions = [index for index, changed in enumerate(byte_mask) if changed]
+            if not changed_positions:
+                raise RuntimeError("corruption generator returned no changed byte positions")
+            supervised_positions = (
+                changed_positions[:1] if negative_position_policy == "first_divergence"
+                else changed_positions
+            )
+            negative_mask[np.asarray(supervised_positions, dtype=np.int64) + 1] = 1
             tokens[row] = sample
             masks[row] = negative_mask
             family_counts[family] += 1
@@ -125,7 +134,10 @@ def write_split(out_dir, name, docs, sample_count, seq_len, seed, families):
                 "donor_byte_offset": donor_start if family == "splice" else None,
                 "splice_is_cross_document": bool(family == "splice" and donor_path != path),
                 "corruption_family": family,
-                "negative_positions": int(sum(byte_mask)),
+                "negative_positions": len(supervised_positions),
+                "changed_positions": len(changed_positions),
+                "first_divergence_position": int(changed_positions[0]),
+                "negative_position_policy": negative_position_policy,
                 "fallback_substitution": bool(fallback_substitution),
             }, ensure_ascii=False) + "\n")
             pbar.update(1)
@@ -137,6 +149,7 @@ def write_split(out_dir, name, docs, sample_count, seq_len, seed, families):
     return {
         "samples": sample_count,
         "families": list(families),
+        "negative_position_policy": negative_position_policy,
         "family_counts": family_counts,
         "tokens_file": token_path.name,
         "mask_file": mask_path.name,
@@ -153,6 +166,9 @@ def main():
     parser.add_argument("--seed", type=int, default=1337)
     parser.add_argument("--min_source_documents", type=int, default=30,
                         help="Minimum independent documents recommended for a real run; lower only for smoke tests")
+    parser.add_argument("--negative_position_policy", choices=("first_divergence", "all_changed"),
+                        default="first_divergence",
+                        help="Supervise only the first changed byte under a clean prefix, or all changed bytes")
     parser.add_argument("--source_manifest", default=None,
                         help="CSV/JSON human-reviewed provenance and rights manifest; required by the 100M research config")
     args = parser.parse_args()
@@ -189,17 +205,18 @@ def main():
 
     splits = {
         "train": write_split(output_dir, "train", doc_splits["train"], n_train,
-                             args.seq_len, args.seed + 11, TRAIN_FAMILIES),
+                             args.seq_len, args.seed + 11, TRAIN_FAMILIES, args.negative_position_policy),
         "validation_id": write_split(output_dir, "validation_id", doc_splits["validation"], n_val_id,
-                                     args.seq_len, args.seed + 23, TRAIN_FAMILIES),
+                                     args.seq_len, args.seed + 23, TRAIN_FAMILIES, args.negative_position_policy),
         "validation_ood": write_split(output_dir, "validation_ood", doc_splits["validation"], n_val_ood,
-                                      args.seq_len, args.seed + 37, OOD_FAMILIES),
+                                      args.seq_len, args.seed + 37, OOD_FAMILIES, args.negative_position_policy),
         "test": write_split(output_dir, "test", doc_splits["test"], n_test,
-                            args.seq_len, args.seed + 53, CORRUPTION_FAMILIES),
+                            args.seq_len, args.seed + 53, CORRUPTION_FAMILIES, args.negative_position_policy),
     }
     manifest = {
         "project": "NOL-100",
-        "dataset_version": "negative-bytes-v0.6",
+        "dataset_version": "negative-bytes-v0.7",
+        "negative_position_policy": args.negative_position_policy,
         "minimum_source_documents_requested": args.min_source_documents,
         "seed": args.seed,
         "seq_len_bytes": args.seq_len,
@@ -210,6 +227,11 @@ def main():
         "input_length_for_model": args.seq_len,
         "stored_sequence_layout": "BOS followed by exactly seq_len byte IDs; no EOS or PAD IDs",
         "mask_alignment": "negative_mask[:, 1:] aligns with targets=tokens[:, 1:]",
+        "negative_position_policy_description": (
+            "Only the earliest changed byte is supervised, so the model context before each marked byte "
+            "matches the original source prefix." if args.negative_position_policy == "first_divergence"
+            else "Every changed byte is supervised; later marked positions may have earlier corruptions in their context."
+        ),
         "document_level_splits": {
             key: [str(doc[0].relative_to(source_dir)) for doc in values]
             for key, values in doc_splits.items()

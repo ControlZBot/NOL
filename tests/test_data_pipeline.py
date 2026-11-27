@@ -118,6 +118,68 @@ def test_context_specificity_evaluation_does_not_update_parameters():
         assert torch.equal(value, before[name])
 
 
+
+def test_first_divergence_policy_supervises_only_a_byte_with_clean_prefix(tmp_path):
+    import hashlib
+    import json
+    import numpy as np
+    from data.prepare import write_split
+
+    docs = []
+    for i in range(3):
+        path = tmp_path / f"first_divergence_{i}.txt"
+        payload = (f"Document {i}: " + "The same context contains varied words and punctuation. " * 20).encode()
+        path.write_bytes(payload)
+        docs.append((path, payload, hashlib.sha256(payload).hexdigest()))
+
+    out = tmp_path / "first_divergence"
+    out.mkdir()
+    summary = write_split(
+        out, "train", docs, 12, 128, 2026, ("substitute",),
+        negative_position_policy="first_divergence",
+    )
+    tokens = np.load(out / "tokens_train.npy")
+    masks = np.load(out / "negative_mask_train.npy")
+    metadata = [json.loads(line) for line in (out / "metadata_train.jsonl").read_text().splitlines()]
+
+    assert summary["negative_position_policy"] == "first_divergence"
+    for row, meta in enumerate(metadata):
+        marked = np.flatnonzero(masks[row, 1:])
+        assert len(marked) == 1
+        assert int(marked[0]) == meta["first_divergence_position"]
+        assert meta["negative_positions"] == 1
+        source = next(payload for path, payload, _ in docs if path.name == meta["source_name"])
+        start = meta["source_byte_offset"]
+        clean_segment = source[start:start + 128]
+        first = int(marked[0])
+        observed = tokens[row, 1:].astype(np.uint8).tobytes()
+        assert observed[:first] == clean_segment[:first]
+        assert observed[first] != clean_segment[first]
+        assert meta["changed_positions"] >= 1
+
+
+def test_all_changed_policy_preserves_legacy_multi_position_masks(tmp_path):
+    import hashlib
+    import json
+    import numpy as np
+    from data.prepare import write_split
+
+    path = tmp_path / "legacy.txt"
+    payload = ("A repeated source string with enough length for multiple changed positions. " * 30).encode()
+    path.write_bytes(payload)
+    docs = [(path, payload, hashlib.sha256(payload).hexdigest())]
+    out = tmp_path / "all_changed"
+    out.mkdir()
+    summary = write_split(
+        out, "train", docs, 8, 128, 12, ("substitute",),
+        negative_position_policy="all_changed",
+    )
+    masks = np.load(out / "negative_mask_train.npy")
+    metadata = [json.loads(line) for line in (out / "metadata_train.jsonl").read_text().splitlines()]
+    assert summary["negative_position_policy"] == "all_changed"
+    assert np.array_equal(masks[:, 1:].sum(axis=1), np.array([row["changed_positions"] for row in metadata]))
+    assert all(row["negative_position_policy"] == "all_changed" for row in metadata)
+
 def test_dataset_audit_checks_manifest_arrays_and_document_separation(tmp_path):
     import hashlib
     from data.audit import audit_dataset
@@ -138,7 +200,8 @@ def test_dataset_audit_checks_manifest_arrays_and_document_separation(tmp_path):
         "test": write_split(out, "test", splits["test"], 2, 64, 4, ("substitute", "repeat", "splice", "shuffle", "reverse")),
     }
     manifest = {
-        "dataset_version": "negative-bytes-v0.6", "seq_len_bytes": 64,
+        "dataset_version": "negative-bytes-v0.7", "seq_len_bytes": 64,
+        "negative_position_policy": "first_divergence",
         "input_vocab_size": 257, "output_vocab_size": 256,
         "source_documents": [{"name": p.name, "path": p.name, "sha256": h} for p, _, h in docs],
         "document_level_splits": {k: [str(x[0].name) for x in v] for k, v in splits.items()},

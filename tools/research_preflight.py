@@ -54,6 +54,10 @@ def assess_preflight(config, dataset_audit, profile_report, config_sha256,
         bool(train_cfg.get("require_source_provenance", False))
         and bool(dataset_audit.get("source_provenance_reviewed", False))
     )
+    checks["first_divergence_negative_policy"] = (
+        not bool(train_cfg.get("require_first_divergence_negative_policy", False))
+        or dataset_audit.get("negative_position_policy") == "first_divergence"
+    )
     checks["dataset_audit_passed"] = dataset_audit.get("status") == "passed"
     planned_steps = int(train_cfg.get("max_steps", 10000))
     return {

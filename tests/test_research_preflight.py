@@ -79,3 +79,12 @@ def test_research_preflight_rejects_small_config_even_if_profile_claims_target_c
     report = assess_preflight(config, dataset, profile, "abc")
     assert report["status"] == "NO_GO"
     assert not report["checks"]["configured_target_parameter_count"]
+
+
+def test_research_preflight_rejects_all_changed_policy_when_first_divergence_is_required():
+    config, dataset, profile = _fixtures()
+    config["training"]["require_first_divergence_negative_policy"] = True
+    dataset["negative_position_policy"] = "all_changed"
+    report = assess_preflight(config, dataset, profile, "abc")
+    assert report["status"] == "NO_GO"
+    assert not report["checks"]["first_divergence_negative_policy"]

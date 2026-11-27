@@ -26,6 +26,7 @@ optimizer:
 training:
   min_source_documents: 30
   require_source_provenance: true
+  require_first_divergence_negative_policy: true
   batch_size: 1
   grad_accum: 8
   warmup_steps: 100

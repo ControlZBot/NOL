@@ -114,6 +114,8 @@ def main():
             f"dataset sequence length {dataset_audit['sequence_length']} does not match "
             f"model max_seq_len {model_config.max_seq_len}"
         )
+    if bool(training_cfg.get("require_first_divergence_negative_policy", False)) and dataset_audit.get("negative_position_policy") != "first_divergence":
+        raise ValueError("this training configuration requires a first_divergence negative-position dataset")
     print(json.dumps({"dataset_preflight": dataset_audit}, indent=2))
     seed = int(config.get("seed", 1337))
     random.seed(seed)
@@ -189,7 +191,7 @@ def main():
         "optimizer": config["optimizer"],
         "training_contract": {
             key: training_cfg.get(key) for key in
-            ("batch_size", "grad_accum", "warmup_steps", "grad_clip", "amp")
+            ("batch_size", "grad_accum", "warmup_steps", "grad_clip", "amp", "require_first_divergence_negative_policy")
         },
         "seed": seed,
     }

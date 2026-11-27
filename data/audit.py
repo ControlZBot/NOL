@@ -27,6 +27,9 @@ def audit_dataset(root, *, min_source_documents=3, require_all_splits=True, requ
     if manifest.get("input_vocab_size") != 257 or manifest.get("output_vocab_size") != 256:
         raise ValueError("manifest vocabulary must be 257 input / 256 output")
     seq_len = int(manifest["seq_len_bytes"])
+    negative_position_policy = manifest.get("negative_position_policy", "all_changed")
+    if negative_position_policy not in {"first_divergence", "all_changed"}:
+        raise ValueError(f"unknown negative position policy: {negative_position_policy}")
     source_docs = manifest.get("source_documents", [])
     if require_source_provenance:
         if not manifest.get("source_provenance_reviewed"):
@@ -111,9 +114,22 @@ def audit_dataset(root, *, min_source_documents=3, require_all_splits=True, requ
                 raise ValueError(f"sample source provenance escapes its document split in {split}")
         if any(row.get("source_sha256") not in source_hashes for row in metadata):
             raise ValueError(f"unknown source hash in metadata for {split}")
-        for row, actual_count in zip(metadata, per_sample_negatives.tolist()):
+        for sample_index, (row, actual_count) in enumerate(zip(metadata, per_sample_negatives.tolist())):
+            if row.get("negative_position_policy", negative_position_policy) != negative_position_policy:
+                raise ValueError(f"negative position policy mismatch in {split}")
             if int(row.get("negative_positions", -1)) != int(actual_count):
                 raise ValueError(f"negative-mask provenance count mismatch in {split}")
+            changed_count = int(row.get("changed_positions", actual_count))
+            if changed_count < int(actual_count):
+                raise ValueError(f"changed-position count is smaller than supervised count in {split}")
+            if negative_position_policy == "all_changed" and changed_count != int(actual_count):
+                raise ValueError(f"all-changed policy count does not match mask in {split}")
+            if negative_position_policy == "first_divergence":
+                positions = np.flatnonzero(masks[sample_index, 1:])
+                if len(positions) != 1:
+                    raise ValueError(f"first-divergence policy requires exactly one negative position per sample in {split}")
+                if int(row.get("first_divergence_position", -1)) != int(positions[0]):
+                    raise ValueError(f"first-divergence metadata does not match mask in {split}")
             if row.get("corruption_family") == "splice":
                 donor_hash = row.get("donor_sha256")
                 if donor_hash not in source_hashes:
@@ -144,9 +160,15 @@ def audit_dataset(root, *, min_source_documents=3, require_all_splits=True, requ
             cross_fraction = sum(bool(row["splice_is_cross_document"]) for row in splice_rows) / len(splice_rows)
         else:
             cross_fraction = None
+        changed_position_total = sum(int(row.get("changed_positions", row.get("negative_positions", 0))) for row in metadata)
+        supervised_position_total = int(masks.sum())
         reports[split] = {
             "samples": len(tokens),
-            "negative_positions": int(masks.sum()),
+            "negative_positions": supervised_position_total,
+            "changed_positions": changed_position_total,
+            "changed_but_unsupervised_positions": changed_position_total - supervised_position_total,
+            "supervised_fraction_of_changed_positions": (supervised_position_total / changed_position_total
+                if changed_position_total else 0.0),
             "mean_negative_positions_per_sample": float(per_sample_negatives.mean()),
             "negative_density": float(masks[:, 1:].mean()),
             "families": {name: sum(row["corruption_family"] == name for row in metadata) for name in sorted(families)},
@@ -163,6 +185,7 @@ def audit_dataset(root, *, min_source_documents=3, require_all_splits=True, requ
         "dataset_version": manifest.get("dataset_version", "unknown"),
         "source_document_count": len(source_docs),
         "source_provenance_reviewed": bool(manifest.get("source_provenance_reviewed", False)),
+        "negative_position_policy": negative_position_policy,
         "sequence_length": seq_len,
         "splits": reports,
         "limitations": manifest.get("limitations", []),
