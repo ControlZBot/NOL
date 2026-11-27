@@ -82,3 +82,14 @@ def test_singleton_set_mass_matches_per_class_log_probability_margin():
     set_grad = torch.autograd.grad(set_stats.loss, logits, retain_graph=True)[0]
     margin_grad = torch.autograd.grad(margin_loss, logits)[0]
     assert torch.allclose(set_grad, margin_grad, atol=1e-7, rtol=1e-6)
+
+
+
+def test_all_empty_negative_sets_preserve_none_reduction_shape():
+    logits = torch.randn(2, 3, 5, requires_grad=True)
+    mask = torch.zeros_like(logits, dtype=torch.bool)
+    stats = negative_set_mass_loss(logits, mask, reduction="none")
+    assert stats.loss.shape == (2, 3)
+    assert torch.equal(stats.loss, torch.zeros_like(stats.loss))
+    stats.loss.sum().backward()
+    assert torch.equal(logits.grad, torch.zeros_like(logits))
