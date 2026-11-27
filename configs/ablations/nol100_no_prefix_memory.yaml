@@ -1,4 +1,4 @@
-# Full 100M-scale matched component ablation; only one field mechanism is disabled.
+# Research target architecture. This is intentionally not a Transformer.
 seed: 1337
 objective:
   name: log_probability_margin
@@ -10,27 +10,25 @@ model:
   n_layers: 14
   ffn_mult: 2
   max_seq_len: 1024
-  local_kernels:
-  - 3
-  - 9
-  - 27
-  memory_eps: 1.0e-05
+  local_kernels: [3, 9, 27]
+  memory_eps: 1.0e-5
   dropout: 0.0
   tie_embeddings: true
   checkpoint_layers: true
   use_local_field: true
   use_prefix_memory: false
   use_inhibitory_stream: true
+  use_unified_constraint_field: true
 optimizer:
   lr: 0.0001
-  betas:
-  - 0.9
-  - 0.95
-  eps: 1.0e-08
+  betas: [0.9, 0.95]
+  eps: 1.0e-8
   weight_decay: 0.0
+  inhibitory_lr_multiplier: 1.0
 training:
   min_source_documents: 30
   require_source_provenance: true
+  require_first_divergence_negative_policy: true
   batch_size: 1
   grad_accum: 8
   warmup_steps: 100
@@ -41,4 +39,17 @@ training:
   grad_clip: 1.0
   num_workers: 0
   amp: true
+  require_cuda: true
+  constraint_curriculum:
+    enabled: true
+    initial_fraction: 0.25
+  gradient_geometry:
+    enabled: true
+    chunks: 16
+    interval: 25
+  adaptive_negative_pressure:
+    enabled: true
+    min_weight: 0.5
+    max_weight: 2.0
+    power: 0.5
   output_dir: runs/ablations/nol100_no_prefix_memory
