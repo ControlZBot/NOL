@@ -103,23 +103,31 @@ def _rule_splits() -> dict[str, list[TransitionRules]]:
     # train/validation/test use the same rule signatures but independently
     # generated examples. A separate held_out_test split measures rule
     # composition generalization without conflating it with basic learning.
+    # Balanced compositional split over six primitive step values.
+    # Every step value (1..6) occurs exactly twice in both the seen and held-out
+    # pair sets; only the pairings differ. This tests recombination rather than
+    # introducing unseen step values or a new operator.
     seen_rules = [
+        TransitionRules(16, (1, 2)),
+        TransitionRules(16, (2, 3)),
+        TransitionRules(16, (3, 4)),
+        TransitionRules(16, (4, 5)),
+        TransitionRules(16, (5, 6)),
+        TransitionRules(16, (1, 6)),
+    ]
+    held_out_rules = [
         TransitionRules(16, (1, 3)),
-        TransitionRules(16, (2, 5)),
-        TransitionRules(16, (1, 4)),
+        TransitionRules(16, (2, 4)),
+        TransitionRules(16, (3, 5)),
+        TransitionRules(16, (4, 6)),
+        TransitionRules(16, (1, 5)),
+        TransitionRules(16, (2, 6)),
     ]
     return {
         "train": seen_rules,
         "validation": seen_rules,
         "test": seen_rules,
-        # Hold out new step-size combinations while keeping the same rule
-        # grammar. Introducing parity here would test an unseen operator that
-        # never appears in training, not composition of learned rule features.
-        "held_out_test": [
-            TransitionRules(16, (1, 5)),
-            TransitionRules(16, (2, 3)),
-            TransitionRules(16, (3, 5)),
-        ],
+        "held_out_test": held_out_rules,
     }
 
 
