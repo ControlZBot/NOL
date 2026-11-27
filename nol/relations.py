@@ -36,6 +36,7 @@ def derive_constraint_closure(
     *,
     max_rounds: int = 32,
     max_facts: int = 10000,
+    total_order: bool = False,
 ) -> ClosureResult:
     """Derive symmetry and transitivity under declared relation semantics.
 
@@ -43,6 +44,8 @@ def derive_constraint_closure(
       * not_equal(A, B) -> not_equal(B, A)
       * mutually_excludes(A, B) -> mutually_excludes(B, A)
       * precedes(A, B) and precedes(B, C) -> precedes(A, C)
+      * with total_order=True and an explicit not_equal(A, B):
+        not_before(A, B) -> precedes(B, A), not_after(A, B) -> precedes(A, B)
 
     A cycle in strict 'precedes' is reported as a contradiction. No reverse
     ordering, category-membership, or natural-language inference is assumed.
@@ -66,6 +69,21 @@ def derive_constraint_closure(
                 candidate = (obj, relation, subject)
                 if candidate not in known:
                     additions.append(DerivedFact(*candidate, "symmetry", ((subject, relation, obj),)))
+            if total_order and subject != obj:
+                distinct = ((subject, "not_equal", obj) in known or
+                            (obj, "not_equal", subject) in known)
+                if distinct and relation == "not_before":
+                    candidate = (obj, "precedes", subject)
+                    if candidate not in known:
+                        additions.append(DerivedFact(
+                            *candidate, "total_order_complement", ((subject, relation, obj),)
+                        ))
+                elif distinct and relation == "not_after":
+                    candidate = (subject, "precedes", obj)
+                    if candidate not in known:
+                        additions.append(DerivedFact(
+                            *candidate, "total_order_complement", ((subject, relation, obj),)
+                        ))
 
         precedes = [(s, o) for s, r, o in snapshot if r == "precedes"]
         outgoing = {}
