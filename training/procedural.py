@@ -11,6 +11,7 @@ import yaml
 from torch.utils.data import Dataset, DataLoader
 
 from architecture.model import ModelConfig, NOLFieldNetwork
+from data.procedural_constraints import TransitionRules, verify_negative_labels
 from objectives.set_mass import sparse_negative_set_mass_loss
 from training.amp import make_grad_scaler
 from training.checkpoint import save_checkpoint, load_checkpoint
@@ -25,8 +26,10 @@ class ProceduralNegativeDataset(Dataset):
         self.tokens = np.load(root / f"tokens_{split}.npy", mmap_mode="r")
         self.ids = np.load(root / f"negative_class_ids_{split}.npy", mmap_mode="r")
         self.mask = np.load(root / f"negative_id_mask_{split}.npy", mmap_mode="r")
-        if self.tokens.ndim != 2 or self.ids.ndim != 3 or self.mask.shape != self.ids.shape:
-            raise ValueError(f"invalid procedural array shapes in {split}")
+        if self.tokens.ndim != 2 or self.ids.ndim != 3:
+            raise ValueError(f"invalid procedural token/label array ranks in {split}")
+        if self.mask.shape != self.ids.shape:
+            raise ValueError(f"negative mask does not align with sparse labels in {split}")
         if self.ids.shape[:2] != (self.tokens.shape[0], self.tokens.shape[1] - 1):
             raise ValueError(f"sparse labels do not align with token inputs in {split}")
         if self.tokens.dtype != np.uint16 or self.ids.dtype != np.uint16 or self.mask.dtype != np.bool_:
