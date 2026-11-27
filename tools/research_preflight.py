@@ -29,8 +29,8 @@ def assess_preflight(config, dataset_audit, profile_report, config_sha256,
     train_cfg = config["training"]
     checks = {}
     # The target is a fixed research scale, not whatever size the supplied YAML happens to describe.
-    checks["configured_target_parameter_count"] = configured_parameter_count(config) == EXPECTED_TARGET_PARAMETERS
-    checks["profile_target_parameter_count"] = profile_report.get("parameters") == EXPECTED_TARGET_PARAMETERS
+    checks["configured_target_parameter_count"] = configured_parameter_count(config) == expected_parameters
+    checks["profile_target_parameter_count"] = profile_report.get("parameters") == expected_parameters
     checks["target_context_length"] = profile_report.get("sequence_length") == model_cfg.get("max_seq_len")
     checks["gradient_accumulation_match"] = profile_report.get("gradient_accumulation") == train_cfg.get("grad_accum", 1)
     checks["profile_config_matches"] = profile_report.get("config_sha256") == config_sha256
@@ -66,7 +66,7 @@ def assess_preflight(config, dataset_audit, profile_report, config_sha256,
         "checks": checks,
         "passed_checks": sum(checks.values()),
         "total_checks": len(checks),
-        "target_parameters": EXPECTED_TARGET_PARAMETERS,
+        "target_parameters": expected_parameters,
         "profile_device": profile_report.get("device"),
         "profile_steps": profile_report.get("profile_steps"),
         "planned_training_steps": planned_steps,
