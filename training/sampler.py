@@ -49,8 +49,9 @@ class StatefulRandomSampler(Sampler[int]):
 class ConstraintCurriculumSampler(StatefulRandomSampler):
     """Checkpointable sampler that gradually admits higher-mask-density rows.
 
-    Mask density is only a controllable corruption-complexity proxy; it is not
-    a semantic difficulty label. The sampler never changes or fabricates labels.
+    Difficulty is supplied by the caller (the trainer uses negative-byte
+    frequency/rarity). It is only a sampling proxy, not semantic difficulty.
+    The sampler never changes or fabricates labels.
     """
     def __init__(
         self, data_source, difficulty, generator=None, *,
