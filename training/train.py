@@ -13,7 +13,8 @@ from training.sampler import StatefulRandomSampler
 from tqdm import tqdm
 
 from architecture.model import ModelConfig, NOLFieldNetwork
-from objectives.negative import (masked_unlikelihood_loss, masked_log_probability_margin_loss,\n                                 adaptive_negative_pressure_weights)
+from objectives.negative import (masked_unlikelihood_loss, masked_log_probability_margin_loss,
+                                 adaptive_negative_pressure_weights)
 from objectives.set_mass import indexed_negative_set_mass_loss
 from training.checkpoint import save_checkpoint, load_checkpoint
 from training.amp import make_grad_scaler
@@ -268,7 +269,26 @@ def main():
                     logits = model(inputs)
                     objective_cfg = config.get("objective", {"name": "log_probability_margin"})
                     objective_name = objective_cfg.get("name", "log_probability_margin")
-                    pressure_cfg = training_cfg.get("adaptive_negative_pressure", {})\n                    pressure_weights = None\n                    if pressure_cfg.get("enabled", False) and objective_name in {"log_probability_margin", "unlikelihood"}:\n                        pressure_weights = adaptive_negative_pressure_weights(\n                            logits, negative_targets, negative_mask,\n                            min_weight=pressure_cfg.get("min_weight", 0.5),\n                            max_weight=pressure_cfg.get("max_weight", 2.0),\n                            power=pressure_cfg.get("power", 0.5),\n                        )\n                    if objective_name == "log_probability_margin":\n                        loss, diagnostics = masked_log_probability_margin_loss(\n                            logits, negative_targets, negative_mask,\n                            margin=objective_cfg.get("margin", 0.5 / model_config.output_vocab_size),\n                            position_weights=pressure_weights,\n                        )\n                    elif objective_name == "unlikelihood":\n                        loss, diagnostics = masked_unlikelihood_loss(\n                            logits, negative_targets, negative_mask, position_weights=pressure_weights\n                        )\n                    elif objective_name == "negative_set_mass":
+                    pressure_cfg = training_cfg.get("adaptive_negative_pressure", {})
+                    pressure_weights = None
+                    if pressure_cfg.get("enabled", False) and objective_name in {"log_probability_margin", "unlikelihood"}:
+                        pressure_weights = adaptive_negative_pressure_weights(
+                            logits, negative_targets, negative_mask,
+                            min_weight=pressure_cfg.get("min_weight", 0.5),
+                            max_weight=pressure_cfg.get("max_weight", 2.0),
+                            power=pressure_cfg.get("power", 0.5),
+                        )
+                    if objective_name == "log_probability_margin":
+                        loss, diagnostics = masked_log_probability_margin_loss(
+                            logits, negative_targets, negative_mask,
+                            margin=objective_cfg.get("margin", 0.5 / model_config.output_vocab_size),
+                            position_weights=pressure_weights,
+                        )
+                    elif objective_name == "unlikelihood":
+                        loss, diagnostics = masked_unlikelihood_loss(
+                            logits, negative_targets, negative_mask, position_weights=pressure_weights
+                        )
+                    elif objective_name == "negative_set_mass":
                         stats = indexed_negative_set_mass_loss(
                             logits, negative_targets, negative_mask,
                             mass_budget=objective_cfg.get("mass_budget", 0.5 / model_config.output_vocab_size),
@@ -338,7 +358,8 @@ def main():
                 row["val_id_memory_rms"] = id_metrics.get("mean_layer_memory_rms", "")
                 row["val_id_inhibition_rms"] = id_metrics.get("mean_layer_inhibition_rms", "")
                 model.train()
-                print(f"\nvalidation step={step}: in_distribution={id_metrics} out_of_distribution={ood_metrics}")
+                print(f"
+validation step={step}: in_distribution={id_metrics} out_of_distribution={ood_metrics}")
 
             writer.writerow(row)
             if step % 20 == 0:
