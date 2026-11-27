@@ -24,7 +24,7 @@ def run_smoke(data_dir: str | Path, *, steps: int = 2, device: str = "cpu") -> d
     masks = np.load(root / "negative_id_mask_train.npy")
     if tokens.ndim != 2 or ids.ndim != 3 or masks.shape != ids.shape:
         raise ValueError("procedural dataset arrays have invalid shapes")
-    if ids.shape[:2] != (tokens.shape[0], tokens.shape[1] - 1):
+    if ids.shape[:2] != tokens.shape:
         raise ValueError("sparse negative arrays do not align with token contexts")
     if not masks.any():
         raise ValueError("procedural dataset contains no explicit negative labels")
@@ -35,11 +35,11 @@ def run_smoke(data_dir: str | Path, *, steps: int = 2, device: str = "cpu") -> d
     model = NOLFieldNetwork(ModelConfig(
         dim=32,
         n_layers=2,
-        max_seq_len=tokens.shape[1] - 1,
+        max_seq_len=tokens.shape[1],
         local_kernels=(3, 5, 9),
     )).to(target_device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4)
-    inputs = torch.from_numpy(tokens[:, :-1].astype(np.int64)).to(target_device)
+    inputs = torch.from_numpy(tokens.astype(np.int64)).to(target_device)
     negative_ids = torch.from_numpy(ids.astype(np.int64)).to(target_device)
     negative_mask = torch.from_numpy(masks.astype(bool)).to(target_device)
 
