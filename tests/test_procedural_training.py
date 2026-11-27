@@ -1,0 +1,88 @@
+import json
+import numpy as np
+import pytest
+import torch
+
+from data.procedural_constraints import write_dataset
+from training.procedural import ProceduralNegativeDataset, evaluate_procedural, train_procedural
+
+
+def test_procedural_dataset_loads_sparse_multi_negative_batches(tmp_path):
+    write_dataset(tmp_path, seed=18, per_rule=2)
+    dataset = ProceduralNegativeDataset(tmp_path, "train")
+    tokens, ids, mask = dataset[0]
+    assert tokens.ndim == 1
+    assert ids.ndim == 2 and ids.shape == mask.shape
+    assert mask.dtype == torch.bool
+    assert mask.any()
+    assert int(mask.sum()) > 1
+
+
+def test_procedural_training_entry_runs_optimizer_validation_and_test(tmp_path, monkeypatch):
+    write_dataset(tmp_path / "data", seed=19, per_rule=2)
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text("""seed: 5
+objective:
+  name: negative_set_mass
+  mass_budget: 0.01
+model:
+  vocab_size: 257
+  output_vocab_size: 256
+  dim: 32
+  n_layers: 2
+  ffn_mult: 2
+  max_seq_len: 51
+  local_kernels: [3, 5, 9]
+  memory_eps: 1.0e-5
+  dropout: 0.0
+  tie_embeddings: true
+  checkpoint_layers: false
+  use_local_field: true
+  use_prefix_memory: true
+  use_inhibitory_stream: true
+optimizer:
+  lr: 0.0001
+  betas: [0.9, 0.95]
+  eps: 1.0e-8
+  weight_decay: 0.0
+training:
+  batch_size: 2
+  grad_accum: 1
+  warmup_steps: 1
+  max_steps: 2
+  eval_every: 1
+  save_every: 1
+  grad_clip: 1.0
+  amp: false
+  output_dir: """ + str(tmp_path / "run") + """
+""")
+    report = train_procedural(config_path, tmp_path / "data")
+    assert report["status"] == "completed"
+    assert report["steps"] == 2
+    assert report["test"]["explicit_negative_class_count"] > 0
+    assert (tmp_path / "run" / "checkpoint_final.pt").exists()
+    assert json.loads((tmp_path / "run" / "test_report.json").read_text())["evaluation_only"] is True
+
+
+def test_procedural_evaluation_reports_set_mass_not_individual_class_probability(tmp_path):
+    write_dataset(tmp_path, seed=20, per_rule=2)
+    dataset = ProceduralNegativeDataset(tmp_path, "test")
+    model = torch.nn.Identity()
+    # Evaluation requires a model producing vocab logits; exercise with a tiny stub.
+    class UniformModel(torch.nn.Module):
+        def forward(self, tokens):
+            return torch.zeros((*tokens.shape, 256), device=tokens.device)
+    metrics = evaluate_procedural(UniformModel(), dataset, 2, torch.device("cpu"))
+    assert metrics["mean_forbidden_set_mass"] > 0.0
+    assert metrics["explicit_negative_class_count"] > metrics["negative_positions"]
+
+
+def test_sparse_dataset_rejects_misaligned_labels(tmp_path):
+    write_dataset(tmp_path, seed=21, per_rule=2)
+    tokens = np.load(tmp_path / "tokens_train.npy")
+    ids = np.load(tmp_path / "negative_class_ids_train.npy")
+    masks = np.load(tmp_path / "negative_id_mask_train.npy")
+    np.save(tmp_path / "negative_id_mask_train.npy", masks[:, :-1])
+    with pytest.raises(ValueError, match="align"):
+        ProceduralNegativeDataset(tmp_path, "train")
+    np.save(tmp_path / "negative_id_mask_train.npy", masks)
