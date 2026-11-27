@@ -12,6 +12,11 @@ def test_generated_negative_labels_are_rule_proven(tmp_path):
         for task in split_tasks:
             assert verify_negative_labels(task.rules, task.start, task.forbidden_next_states)
             assert all(not task.rules.allows(task.start, byte - ord("A")) for byte in task.forbidden_next_byte_ids)
+            legal_byte_ids = {
+                ord("A") + state for state in range(task.rules.state_count)
+                if task.rules.allows(task.start, state)
+            }
+            assert set(task.forbidden_next_byte_ids) == set(range(256)) - legal_byte_ids
             assert verify_path(task.rules, task.solution_path, task.goal)
 
 
