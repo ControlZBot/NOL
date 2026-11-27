@@ -39,6 +39,10 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Run tests
         run: python -m pytest -q
+      - name: Generate procedural constraint smoke data
+        run: python -m data.procedural_constraints --output_dir /tmp/nol-procedural-smoke --per_rule 2
+      - name: Run procedural negative-only and NAPS CPU smoke
+        run: python tools/smoke_procedural_constraints.py --data_dir /tmp/nol-procedural-smoke --steps 2 --device cpu
       - name: Compile Python modules
         run: python -m compileall -q architecture objectives data training evaluation tools nol tests
       - name: Verify target architecture
