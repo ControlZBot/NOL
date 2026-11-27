@@ -29,7 +29,7 @@ This change improves context alignment but does not establish semantic invalidit
 
 ## Baseline target configuration
 
-- Parameters: 115,271,536
+- Parameters: 103,659,376
 - Sequence length: 1,024 bytes
 - Microbatch: 1
 - Gradient accumulation: 8
@@ -65,7 +65,7 @@ A passing software test or falling negative loss does not demonstrate useful seq
 
 The v0.14 extension is not yet a training result. Before any full training:
 - pass the updated software suite and compile checks;
-- verify the instantiated parameter count (expected 115,271,536);
+- verify the instantiated parameter count (expected 103,659,376);
 - test causal invariance, checkpoint/resume with the curriculum sampler, finite gradients, and the relational closure utility;
 - profile the updated architecture on Kaggle CUDA, including curriculum and diagnostic overhead;
 - run a reduced real-data smoke only after the rights-reviewed corpus and manifest gates are satisfied.
