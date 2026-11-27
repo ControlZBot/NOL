@@ -346,3 +346,19 @@ def test_ncfn_negative_only_loss_reaches_every_core_field_path(tmp_path):
         assert parameter.grad is not None, f"missing gradient for {name}"
         assert torch.isfinite(parameter.grad).all(), f"non-finite gradient for {name}"
         assert parameter.grad.norm().item() > 0, f"zero gradient for {name}"
+
+
+
+def test_nonfinite_gradient_detector_identifies_only_bad_parameters():
+    from training.procedural import _nonfinite_gradient_parameters
+
+    model = torch.nn.Sequential(
+        torch.nn.Linear(2, 2, bias=False),
+        torch.nn.Linear(2, 1, bias=False),
+    )
+    for parameter in model.parameters():
+        parameter.grad = torch.ones_like(parameter)
+    second_name, second_parameter = list(model.named_parameters())[1]
+    second_parameter.grad[0, 0] = float("inf")
+
+    assert _nonfinite_gradient_parameters(model) == [second_name]
