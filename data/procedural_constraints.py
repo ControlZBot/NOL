@@ -171,9 +171,21 @@ def _rule_splits() -> dict[str, list[TransitionRules]]:
     }
 
 
-def generate_tasks(*, seed: int = 1337, per_rule: int = 12) -> dict[str, list[ConstraintTask]]:
+def generate_tasks(
+    *, seed: int = 1337, per_rule: int = 12, train_per_rule: int | None = None
+) -> dict[str, list[ConstraintTask]]:
+    """Generate disjoint splits, optionally giving training more unique contexts.
+
+    ``per_rule`` remains the validation/test/held-out count for backwards
+    compatibility. ``train_per_rule`` can increase only the optimizer's unique
+    examples, without duplicating evaluation contexts or changing the task.
+    """
     if per_rule < 1:
         raise ValueError("per_rule must be positive")
+    if train_per_rule is None:
+        train_per_rule = per_rule
+    if train_per_rule < 1:
+        raise ValueError("train_per_rule must be positive")
     rng = random.Random(seed)
     result: dict[str, list[ConstraintTask]] = {
         "train": [], "validation": [], "test": [], "held_out_test": []
@@ -203,14 +215,15 @@ def generate_tasks(*, seed: int = 1337, per_rule: int = 12) -> dict[str, list[Co
         for rule_index, rules in enumerate(rule_sets):
             signature = json.dumps(asdict(rules), sort_keys=True)
             offset = pair_offsets[signature]
-            selected_pairs = pair_pools[signature][offset:offset + per_rule]
-            if len(selected_pairs) != per_rule:
+            split_count = train_per_rule if split == "train" else per_rule
+            selected_pairs = pair_pools[signature][offset:offset + split_count]
+            if len(selected_pairs) != split_count:
                 raise ValueError(
-                    f"per_rule={per_rule} exceeds remaining unique start/goal contexts "
-                    f"for rule signature {signature}; use at most "
-                    f"{len(pair_pools[signature]) // 3} per rule for three seen-rule splits"
+                    f"requested {split_count} unique contexts for {split} exceeds the "
+                    f"remaining pool for rule signature {signature}; available="
+                    f"{len(pair_pools[signature]) - offset}"
                 )
-            pair_offsets[signature] += per_rule
+            pair_offsets[signature] += split_count
             for sample_index, (start, goal) in enumerate(selected_pairs):
                 path = _shortest_path(rules, start, goal)
                 legal = shortest_path_next_states(rules, start, goal)
@@ -248,12 +261,17 @@ def generate_tasks(*, seed: int = 1337, per_rule: int = 12) -> dict[str, list[Co
     return result
 
 
-def write_dataset(output_dir: str | Path, *, seed: int = 1337, per_rule: int = 12) -> dict:
+def write_dataset(
+    output_dir: str | Path, *, seed: int = 1337, per_rule: int = 12,
+    train_per_rule: int | None = None,
+) -> dict:
     import numpy as np
 
     root = Path(output_dir)
     root.mkdir(parents=True, exist_ok=True)
-    tasks = generate_tasks(seed=seed, per_rule=per_rule)
+    tasks = generate_tasks(
+        seed=seed, per_rule=per_rule, train_per_rule=train_per_rule
+    )
     summary = {
         "version": "procedural-goal-constraints-v2",
         "seed": seed,
@@ -337,8 +355,15 @@ def main() -> None:
     parser.add_argument("--output_dir", required=True)
     parser.add_argument("--seed", type=int, default=1337)
     parser.add_argument("--per_rule", type=int, default=12)
+    parser.add_argument(
+        "--train_per_rule", type=int, default=None,
+        help="Optional larger number of unique optimizer examples per seen rule pair.",
+    )
     args = parser.parse_args()
-    print(json.dumps(write_dataset(args.output_dir, seed=args.seed, per_rule=args.per_rule), indent=2))
+    print(json.dumps(write_dataset(
+        args.output_dir, seed=args.seed, per_rule=args.per_rule,
+        train_per_rule=args.train_per_rule,
+    ), indent=2))
 
 
 if __name__ == "__main__":
