@@ -1,0 +1,68 @@
+import pytest
+import torch
+
+from objectives.set_mass import (
+    negative_set_log_odds_loss,
+    negative_set_mass_loss,
+    sparse_negative_set_log_odds_loss,
+)
+
+
+def test_log_odds_gradient_does_not_vanish_when_forbidden_class_dominates():
+    mask = torch.tensor([[[True, False, False]]])
+
+    mass_logits = torch.tensor([[[20.0, 0.0, 0.0]]], requires_grad=True)
+    mass_loss = negative_set_mass_loss(mass_logits, mask, mass_budget=0.01).loss
+    mass_loss.backward()
+    mass_gradient = mass_logits.grad.detach().norm().item()
+
+    odds_logits = torch.tensor([[[20.0, 0.0, 0.0]]], requires_grad=True)
+    odds_loss = negative_set_log_odds_loss(odds_logits, mask, mass_budget=0.01).loss
+    odds_loss.backward()
+    odds_gradient = odds_logits.grad.detach()
+
+    assert mass_gradient < 1e-6
+    assert odds_gradient.norm().item() > 0.5
+    assert odds_gradient[0, 0, 0] > 0
+    assert torch.all(odds_gradient[0, 0, 1:] < 0)
+
+
+def test_log_odds_has_same_mass_budget_boundary():
+    mask = torch.tensor([[[True, True, False, False]]])
+    # Negative mass is 0.005, below the 0.01 budget.
+    logits = torch.tensor([[[0.0, 0.0, 2.994, 2.994]]])
+    stats = negative_set_log_odds_loss(logits, mask, mass_budget=0.01)
+    assert stats.negative_mass.item() < 0.01
+    assert stats.loss.item() == pytest.approx(0.0)
+
+
+def test_sparse_log_odds_matches_dense_mask():
+    logits = torch.tensor([[[2.0, 0.0, -1.0, 1.0]]], requires_grad=True)
+    ids = torch.tensor([[[0, 2]]])
+    sparse_mask = torch.tensor([[[True, True]]])
+    dense_mask = torch.tensor([[[True, False, True, False]]])
+    sparse = sparse_negative_set_log_odds_loss(
+        logits, ids, sparse_mask, mass_budget=0.1
+    )
+    dense = negative_set_log_odds_loss(
+        logits, dense_mask, mass_budget=0.1
+    )
+    assert sparse.loss.item() == pytest.approx(dense.loss.item())
+    assert sparse.negative_mass.item() == pytest.approx(dense.negative_mass.item())
+
+
+def test_log_odds_rejects_all_classes_marked_negative():
+    logits = torch.zeros(1, 1, 3)
+    mask = torch.ones_like(logits, dtype=torch.bool)
+    with pytest.raises(ValueError, match="unmarked class"):
+        negative_set_log_odds_loss(logits, mask)
+
+
+def test_log_odds_empty_positions_are_differentiable_zero():
+    logits = torch.randn(2, 3, 5, requires_grad=True)
+    mask = torch.zeros_like(logits, dtype=torch.bool)
+    stats = negative_set_log_odds_loss(logits, mask)
+    assert stats.loss.item() == 0.0
+    stats.loss.backward()
+    assert logits.grad is not None
+    assert torch.isfinite(logits.grad).all()
