@@ -1,0 +1,258 @@
+"""Unified-trainer backend for procedural sparse negative-only datasets."""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+import torch
+import yaml
+from torch.utils.data import Dataset, DataLoader
+
+from architecture.model import ModelConfig, NOLFieldNetwork
+from objectives.set_mass import sparse_negative_set_mass_loss
+from training.amp import make_grad_scaler
+from training.checkpoint import save_checkpoint, load_checkpoint
+from training.sampler import StatefulRandomSampler
+
+
+class ProceduralNegativeDataset(Dataset):
+    """Rows contain byte context plus a sparse set of forbidden next bytes."""
+
+    def __init__(self, data_dir: str | Path, split: str):
+        root = Path(data_dir)
+        self.tokens = np.load(root / f"tokens_{split}.npy", mmap_mode="r")
+        self.ids = np.load(root / f"negative_class_ids_{split}.npy", mmap_mode="r")
+        self.mask = np.load(root / f"negative_id_mask_{split}.npy", mmap_mode="r")
+        if self.tokens.ndim != 2 or self.ids.ndim != 3 or self.mask.shape != self.ids.shape:
+            raise ValueError(f"invalid procedural array shapes in {split}")
+        if self.ids.shape[:2] != (self.tokens.shape[0], self.tokens.shape[1] - 1):
+            raise ValueError(f"sparse labels do not align with token inputs in {split}")
+        if self.tokens.dtype != np.uint16 or self.ids.dtype != np.uint16 or self.mask.dtype != np.bool_:
+            raise TypeError(f"invalid procedural array dtypes in {split}")
+        if not np.all(self.tokens[:, 0] == 256) or np.any(self.tokens[:, 1:] > 255):
+            raise ValueError(f"invalid byte/BOS token encoding in {split}")
+        if not np.all(self.mask.any(axis=-1).sum(axis=1) > 0):
+            raise ValueError(f"each procedural sample needs at least one negative position in {split}")
+        selected = self.ids[self.mask]
+        if selected.size and (selected.min() < 0 or selected.max() > 255):
+            raise ValueError(f"forbidden class ID outside byte vocabulary in {split}")
+
+    def __len__(self):
+        return int(self.tokens.shape[0])
+
+    def __getitem__(self, index):
+        return (
+            torch.from_numpy(np.array(self.tokens[index], dtype=np.int64)),
+            torch.from_numpy(np.array(self.ids[index], dtype=np.int64)),
+            torch.from_numpy(np.array(self.mask[index], dtype=np.bool_)),
+        )
+
+
+def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=None):
+    if dataset is None:
+        return {"status": "unavailable"}
+    loader = DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=0)
+    mass_sum = 0.0
+    max_mass = 0.0
+    active_sum = 0.0
+    position_count = 0
+    negative_count = 0
+    entropy_sum = 0.0
+    batches = 0
+    was_training = model.training
+    model.eval()
+    with torch.no_grad():
+        for index, (tokens, ids, mask) in enumerate(loader):
+            if max_batches is not None and index >= max_batches:
+                break
+            tokens, ids, mask = tokens.to(device), ids.to(device), mask.to(device)
+            logits = model(tokens[:, :-1]).float()
+            probabilities = logits.softmax(-1)
+            valid_positions = mask.any(dim=-1)
+            rows = torch.arange(logits.shape[0], device=device)[:, None, None].expand_as(ids)
+            cols = torch.arange(logits.shape[1], device=device)[None, :, None].expand_as(ids)
+            selected_mass = torch.zeros_like(valid_positions, dtype=probabilities.dtype)
+            if bool(mask.any()):
+                selected_mass[rows[mask], cols[mask]] += probabilities[rows[mask], cols[mask], ids[mask]]
+            valid_mass = selected_mass[valid_positions]
+            if valid_mass.numel():
+                mass_sum += float(valid_mass.sum())
+                max_mass = max(max_mass, float(valid_mass.max()))
+                active_sum += float((valid_mass > 0.01).float().sum())
+                position_count += valid_mass.numel()
+                negative_count += int(mask.sum())
+            entropy_sum += float((-(probabilities * probabilities.clamp_min(1e-12).log()).sum(-1)).mean())
+            batches += 1
+    model.train(was_training)
+    return {
+        "mean_forbidden_set_mass": mass_sum / position_count if position_count else float("nan"),
+        "max_forbidden_set_mass": max_mass,
+        "active_fraction_over_1pct": active_sum / position_count if position_count else float("nan"),
+        "negative_positions": position_count,
+        "explicit_negative_class_count": negative_count,
+        "output_entropy_nats": entropy_sum / batches if batches else float("nan"),
+    }
+
+
+def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str | None = None):
+    config = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))
+    data_root = Path(data_dir)
+    manifest_path = data_root / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("input_vocab_size") != 257 or manifest.get("output_vocab_size") != 256:
+        raise ValueError("procedural manifest vocabulary must be 257 input / 256 output")
+    model_config = ModelConfig(**config["model"])
+    training = config["training"]
+    optimizer_config = config["optimizer"]
+    train_data = ProceduralNegativeDataset(data_root, "train")
+    validation = ProceduralNegativeDataset(data_root, "validation")
+    test = ProceduralNegativeDataset(data_root, "test")
+    sequence_length = int(train_data.tokens.shape[1] - 1)
+    if model_config.max_seq_len != sequence_length:
+        raise ValueError(f"model max_seq_len={model_config.max_seq_len} but data length={sequence_length}")
+
+    seed = int(config.get("seed", 1337))
+    torch.manual_seed(seed)
+    np.random.seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+    if training.get("require_cuda", False) and not torch.cuda.is_available():
+        raise RuntimeError("CUDA is required by this procedural training configuration")
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model = NOLFieldNetwork(model_config).to(device)
+    generator = torch.Generator().manual_seed(seed + 101)
+    sampler = StatefulRandomSampler(train_data, generator=generator)
+    batch_size = int(training.get("batch_size", 2))
+    loader = DataLoader(train_data, batch_size=batch_size, sampler=sampler, num_workers=0)
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=float(optimizer_config["lr"]),
+        betas=tuple(optimizer_config.get("betas", [0.9, 0.95])),
+        eps=float(optimizer_config.get("eps", 1e-8)),
+        weight_decay=float(optimizer_config.get("weight_decay", 0.0)),
+    )
+    amp = device.type == "cuda" and bool(training.get("amp", True))
+    scaler = make_grad_scaler(amp)
+    objective = config.get("objective", {})
+    if objective.get("name", "negative_set_mass") != "negative_set_mass":
+        raise ValueError("procedural_sparse currently supports only negative_set_mass")
+    mass_budget = float(objective.get("mass_budget", 0.01))
+    manifest_hash = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+    data_contract = {
+        "manifest_sha256": manifest_hash,
+        "train_samples": len(train_data),
+        "validation_samples": len(validation),
+        "test_samples": len(test),
+        "sequence_length": sequence_length,
+        "model": config["model"],
+        "objective": objective,
+        "optimizer": optimizer_config,
+        "training": {k: training.get(k) for k in ("batch_size", "grad_accum", "warmup_steps", "max_steps", "amp", "grad_clip")},
+        "seed": seed,
+    }
+    start_step = 0
+    if resume:
+        state = load_checkpoint(
+            resume, model, optimizer, scaler, map_location=device,
+            loader_generator=generator, sampler=sampler, expected_metadata=data_contract,
+        )
+        start_step = int(state["step"]) + 1
+
+    output_dir = Path(training.get("output_dir", "runs/procedural_negative_only"))
+    output_dir.mkdir(parents=True, exist_ok=True)
+    metrics_path = output_dir / "metrics.jsonl"
+    if resume and metrics_path.exists():
+        retained = []
+        for line in metrics_path.read_text(encoding="utf-8").splitlines():
+            if line.strip() and int(json.loads(line)["step"]) < start_step:
+                retained.append(line)
+        metrics_path.write_text("\n".join(retained) + ("\n" if retained else ""), encoding="utf-8")
+
+    max_steps = int(training["max_steps"])
+    accumulation = max(1, int(training.get("grad_accum", 1)))
+    warmup = max(0, int(training.get("warmup_steps", 0)))
+    eval_every = int(training.get("eval_every", 0))
+    iterator = iter(loader)
+    with metrics_path.open("a", encoding="utf-8") as log:
+        for step in range(start_step, max_steps):
+            micro_batches = []
+            while len(micro_batches) < accumulation:
+                try:
+                    micro_batches.append(next(iterator))
+                except StopIteration:
+                    iterator = iter(loader)
+                    micro_batches.append(next(iterator))
+            lr = float(optimizer_config["lr"])
+            if warmup:
+                lr *= min(1.0, (step + 1) / warmup)
+            for group in optimizer.param_groups:
+                group["lr"] = lr
+            optimizer.zero_grad(set_to_none=True)
+            losses = []
+            for tokens, ids, mask in micro_batches:
+                tokens, ids, mask = tokens.to(device), ids.to(device), mask.to(device)
+                with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=amp):
+                    logits = model(tokens[:, :-1])
+                    stats = sparse_negative_set_mass_loss(
+                        logits, ids, mask, mass_budget=mass_budget
+                    )
+                    loss = stats.loss / len(micro_batches)
+                if not torch.isfinite(loss):
+                    raise FloatingPointError(f"non-finite sparse negative loss at step {step}")
+                scaler.scale(loss).backward()
+                losses.append(float(stats.loss.detach()))
+            scaler.unscale_(optimizer)
+            grad_norm = torch.nn.utils.clip_grad_norm_(
+                model.parameters(), float(training.get("grad_clip", 1.0))
+            )
+            if not torch.isfinite(torch.as_tensor(grad_norm)):
+                optimizer.zero_grad(set_to_none=True)
+                raise FloatingPointError(f"non-finite gradient norm at step {step}")
+            scaler.step(optimizer)
+            scaler.update()
+            row = {
+                "step": step,
+                "learning_rate": lr,
+                "loss": sum(losses) / len(losses),
+                "gradient_norm": float(grad_norm),
+                "device": str(device),
+                "objective": "strict_negative_set_mass",
+            }
+            if eval_every > 0 and (step + 1) % eval_every == 0:
+                row["validation"] = evaluate_procedural(model, validation, batch_size, device)
+            log.write(json.dumps(row, sort_keys=True) + "\n")
+            log.flush()
+            if int(training.get("save_every", 0)) > 0 and (step + 1) % int(training["save_every"]) == 0:
+                save_checkpoint(
+                    output_dir / f"checkpoint_{step}.pt", model, optimizer, scaler,
+                    step, config, seed, generator, sampler, data_contract,
+                )
+
+    save_checkpoint(
+        output_dir / "checkpoint_final.pt", model, optimizer, scaler,
+        max_steps - 1, config, seed, generator, sampler, data_contract,
+    )
+    test_report = {
+        "evaluation_only": True,
+        "used_for_checkpoint_selection": False,
+        "metrics": evaluate_procedural(model, test, batch_size, device),
+    }
+    (output_dir / "test_report.json").write_text(json.dumps(test_report, indent=2), encoding="utf-8")
+    (output_dir / "data_contract.json").write_text(json.dumps(data_contract, indent=2), encoding="utf-8")
+    return {"status": "completed", "device": str(device), "steps": max_steps, "test": test_report["metrics"]}
+
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", required=True)
+    parser.add_argument("--data_dir", required=True)
+    parser.add_argument("--resume", default=None)
+    args = parser.parse_args()
+    print(json.dumps(train_procedural(args.config, args.data_dir, args.resume), indent=2))
+
+
+if __name__ == "__main__":
+    main()
