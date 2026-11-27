@@ -8,6 +8,7 @@ on:
       - automation/kaggle-profile-runner
       - research/unified-constraint-architecture-v0.14
       - research/unified-nol-ecosystem-v0.16
+      - research/current-source-audit
   pull_request:
     branches:
       - main
