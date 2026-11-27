@@ -269,10 +269,14 @@ class NOLFieldNetwork(nn.Module):
         from architecture.naps import NAPSConfig, NAPSPathwaySearch
         if not -self.cfg.n_layers <= layer_index < self.cfg.n_layers:
             raise ValueError("layer_index is outside the NCFN layer range")
-        return NAPSPathwaySearch(
+        naps = NAPSPathwaySearch(
             NAPSConfig(dim=self.cfg.dim, steps=steps, branches=branches),
             shared_transition=self.layers[layer_index],
         )
+        # NAPS is intentionally not registered under the NCFN, so explicitly
+        # place its branch parameters beside the owning model's parameters.
+        reference = self.token_embedding.weight
+        return naps.to(device=reference.device, dtype=reference.dtype)
 
     @torch.no_grad()
     def inspect_feature_intervention(
