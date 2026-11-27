@@ -284,7 +284,7 @@ def test_procedural_dataset_rejects_duplicate_contexts_within_a_split(tmp_path):
     metadata = [json.loads(line) for line in metadata_path.read_text().splitlines()]
     metadata[1]["context"] = metadata[0]["context"]
     metadata_path.write_text(
-        "\\n".join(json.dumps(item, sort_keys=True) for item in metadata) + "\\n"
+        "\n".join(json.dumps(item, sort_keys=True) for item in metadata) + "\n"
     )
     with pytest.raises(ValueError, match="duplicate procedural context"):
         ProceduralNegativeDataset(tmp_path, "train")
