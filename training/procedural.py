@@ -162,10 +162,25 @@ class ProceduralNegativeDataset(Dataset):
 
 
 def _nonfinite_gradient_parameters(model):
-    """Return parameter names whose accumulated gradients contain NaN or Inf."""
+    """Return parameter names whose accumulated gradients contain NaN or Inf.
+
+    Keep the per-parameter checks on device and synchronize once, rather than
+    forcing one GPU synchronization for every parameter in the 100M model.
+    """
+    named_gradients = [
+        (name, parameter.grad)
+        for name, parameter in model.named_parameters()
+        if parameter.grad is not None
+    ]
+    if not named_gradients:
+        return []
+    finite_flags = torch.stack([
+        torch.isfinite(gradient).all()
+        for _, gradient in named_gradients
+    ]).detach().cpu().tolist()
     return [
-        name for name, parameter in model.named_parameters()
-        if parameter.grad is not None and not bool(torch.isfinite(parameter.grad).all())
+        name for (name, _), is_finite in zip(named_gradients, finite_flags)
+        if not is_finite
     ]
 
 
