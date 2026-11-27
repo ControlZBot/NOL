@@ -50,7 +50,9 @@ def negative_set_mass_loss(
     valid = per_position[has_negative]
 
     if valid.numel() == 0:
-        loss = logits.sum() * 0.0
+        # Keep the documented unreduced shape even when the batch has no
+        # constrained positions; scalar reductions remain differentiable zeros.
+        loss = per_position if reduction == "none" else logits.sum() * 0.0
         mass = torch.zeros((), device=logits.device)
         max_mass = torch.zeros((), device=logits.device)
         active = torch.zeros((), device=logits.device)
