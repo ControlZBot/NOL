@@ -2,7 +2,7 @@
 
 ## What exists
 
-`architecture/naps.py` implements a small recurrent latent-state prototype:
+`architecture/naps.py` implements a bounded recurrent latent-state explorer:
 
 - Input: causal NCFN feature tensor `[batch, time, dim]`.
 - Branch initialization: one learned branch code per candidate pathway.
@@ -13,13 +13,13 @@
 
 ## Deliberately not implemented
 
-This is not yet a complete search algorithm. It does not rank pathways, prune or merge branches, detect convergence, decode answers, or verify solutions. It does not inspect model weights or claim that activation magnitude means correctness. Those additions require a defensible evaluation signal and controlled tests.
+This is not yet a complete search algorithm. It does not rank pathways, prune or merge branches, detect convergence, decode answers, or verify solutions. `NOLFieldNetwork.forward_activation_trace()` exposes the embedding plus each real NCFN layer activation. `inspect_feature_intervention()` performs a controlled channel ablation and measures downstream feature/logit changes; this is a causal diagnostic, not proof that a channel has a human-readable meaning. It does not inspect model weights or claim that activation magnitude means correctness. Those additions require a defensible evaluation signal and controlled tests.
 
 The module is not connected to the training loss and does not change the strict-negative optimizer path. Its parameters are not trained by the current trainer. Integration is gated on a controlled experiment showing benefit over a matched-compute baseline.
 
 ## Initial tests
 
-The test suite checks tensor shape, finite values, gradient flow, deterministic state-dict restoration, input validation, and causal position isolation. These are software invariants, not evidence that NAPS solves puzzles.
+The test suite checks tensor shape, finite values, gradient flow, deterministic state-dict restoration, input validation, causal position isolation, exact NCFN-layer object reuse, and activation-intervention plumbing. These are software invariants, not evidence that NAPS solves puzzles.
 
 ## Next experimental data
 
