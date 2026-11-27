@@ -86,3 +86,18 @@ def test_sparse_dataset_rejects_misaligned_labels(tmp_path):
     with pytest.raises(ValueError, match="align"):
         ProceduralNegativeDataset(tmp_path, "train")
     np.save(tmp_path / "negative_id_mask_train.npy", masks)
+
+
+def test_procedural_dataset_rejects_a_label_that_violates_its_rule(tmp_path):
+    write_dataset(tmp_path, seed=22, per_rule=2)
+    ids = np.load(tmp_path / "negative_class_ids_train.npy")
+    masks = np.load(tmp_path / "negative_id_mask_train.npy")
+    # Replace one explicitly forbidden state with a legal transition at the same context.
+    metadata = [json.loads(line) for line in (tmp_path / "constraints_train.jsonl").read_text().splitlines()]
+    row = 0
+    legal = [ord("A") + state for state in range(12)
+             if state not in [value - ord("A") for value in metadata[row]["forbidden_next_byte_ids"]]]
+    ids[row, -1, 0] = legal[0]
+    np.save(tmp_path / "negative_class_ids_train.npy", ids)
+    with pytest.raises(ValueError, match="violates no rule"):
+        ProceduralNegativeDataset(tmp_path, "train")
