@@ -227,6 +227,19 @@ jobs:
           echo "Timed out waiting for Kaggle status."
           exit 1
 
+      - name: Verify Kaggle run completed before collecting
+        if: env.SELECTED_MODE == 'collect'
+        shell: bash
+        run: |
+          set -euo pipefail
+          KERNEL_ID="${KAGGLE_USERNAME,,}/nol-100-runner"
+          STATUS="$(kaggle kernels status "$KERNEL_ID" 2>&1)"
+          echo "Kaggle status before collection: $STATUS"
+          if ! echo "$STATUS" | grep -Eiq 'complete'; then
+            echo "The latest Kaggle run is not complete; refusing to collect partial outputs."
+            exit 1
+          fi
+
       - name: Download Kaggle outputs
         if: always() && env.SELECTED_MODE != 'train'
         continue-on-error: true
