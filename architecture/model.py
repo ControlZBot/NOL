@@ -12,6 +12,8 @@ from torch import nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
+from architecture.constraint_field import UnifiedConstraintField
+
 
 @dataclass
 class ModelConfig:
@@ -29,6 +31,7 @@ class ModelConfig:
     use_local_field: bool = True
     use_prefix_memory: bool = True
     use_inhibitory_stream: bool = True
+    use_unified_constraint_field: bool = True
 
     def __post_init__(self):
         if self.vocab_size != 257:
@@ -121,6 +124,7 @@ class ConstraintFieldLayer(nn.Module):
         self.local_field = MultiScaleCausalField(d, cfg.local_kernels) if cfg.use_local_field else None
         self.memory = PrefixAssociativeMemory(d, cfg.memory_eps) if cfg.use_prefix_memory else None
         self.inhibitory = InhibitoryField(d) if cfg.use_inhibitory_stream else None
+        self.constraint_field = UnifiedConstraintField(d, cfg.local_kernels) if cfg.use_unified_constraint_field else None
         self.field_projection = nn.Linear(d, d, bias=False)
         self.field_output = nn.Linear(d, d, bias=False)
         self.dropout = nn.Dropout(cfg.dropout)
@@ -146,6 +150,9 @@ class ConstraintFieldLayer(nn.Module):
         # Explicit subtraction is a structural feature of the proposed core.
         unconstrained_field = local + memory
         field = unconstrained_field - (inhibition * inhibition_scale)
+        constraint_delta = (self.constraint_field(normalized)
+                            if self.constraint_field is not None else torch.zeros_like(normalized))
+        field = field + constraint_delta
         field = torch.tanh(self.field_projection(field))
         field_delta = self.dropout(self.field_output(field))
         x = x + field_delta
@@ -165,6 +172,7 @@ class ConstraintFieldLayer(nn.Module):
             "field_delta_rms": self._rms(field_delta),
             "ffn_delta_rms": self._rms(ffn_delta),
             "state_rms": self._rms(x),
+            "constraint_delta_rms": self._rms(constraint_delta),
         }
         return x, trace
 
@@ -305,6 +313,14 @@ class NOLFieldNetwork(nn.Module):
             "uses_local_multiscale_field": self.cfg.use_local_field,
             "uses_prefix_associative_memory": self.cfg.use_prefix_memory,
             "uses_subtractive_inhibitory_stream": self.cfg.use_inhibitory_stream,
+            "uses_unified_constraint_field": self.cfg.use_unified_constraint_field,
+            "constraint_subsystems": [
+                "adaptive_constraint_activity", "multi_timescale_memory",
+                "conflict_detection", "constraint_propagation",
+                "predictive_constraint_state", "representation_competition",
+                "constraint_resonance", "field_consolidation",
+            ] if self.cfg.use_unified_constraint_field else [],
+            "relational_closure_engine": "nol.relations.derive_constraint_closure (explicit symbolic evaluation utility; not optimizer supervision)",
             "input_vocab_size": self.cfg.vocab_size,
             "output_vocab_size": self.cfg.output_vocab_size,
             "special_tokens_excluded_from_output": True,
