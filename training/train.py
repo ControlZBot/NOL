@@ -1,6 +1,7 @@
 """Strict negative-only NOL training entry point."""
 import argparse
 import csv
+import hashlib
 import json
 import random
 from pathlib import Path
@@ -19,7 +20,6 @@ from objectives.negative import (masked_unlikelihood_loss, masked_log_probabilit
 from objectives.set_mass import indexed_negative_set_mass_loss
 from training.checkpoint import save_checkpoint, load_checkpoint
 from training.amp import make_grad_scaler
-from evaluation.smoke_eval import negative_probability
 from evaluation.diagnostics import field_diagnostics
 from data.audit import audit_dataset, sha256_file
 
@@ -268,7 +268,7 @@ def main():
     geometry_tracker = GradientGeometryTracker(geometry_cfg.get("chunks", 16)) if geometry_cfg.get("enabled", False) else None
     geometry_interval = max(1, int(geometry_cfg.get("interval", 25)))
 
-    dataset_audit_sha256 = __import__("hashlib").sha256(
+    dataset_audit_sha256 = hashlib.sha256(
         json.dumps(dataset_audit, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
     resume_contract = {
