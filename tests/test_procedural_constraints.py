@@ -49,3 +49,7 @@ def test_transition_rules_reject_invalid_alphabets_and_steps():
         TransitionRules(12, (1, 1))
     with pytest.raises(ValueError, match="one of step_sizes"):
         TransitionRules(12, (1, 3), 2)
+    with pytest.raises(ValueError, match="state_count must be an integer"):
+        TransitionRules(12.5, (1, 3))
+    with pytest.raises(ValueError, match="step_sizes must contain integers"):
+        TransitionRules(12, (1.5, 3))
