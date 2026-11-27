@@ -98,7 +98,7 @@ def test_weighted_negative_margin_remains_negative_only():
 
 def test_adaptive_pressure_prioritizes_higher_probability_negative():
     from objectives.negative import adaptive_negative_pressure_weights
-    logits = torch.tensor([[[4.0, 0.0, 0.0], [0.0, 4.0, 0.0]]])
+    logits = torch.tensor([[[4.0, 0.0, 0.0], [0.0, 0.0, 4.0]]])
     targets = torch.tensor([[0, 1]])
     mask = torch.tensor([[True, True]])
     weights = adaptive_negative_pressure_weights(logits, targets, mask)
