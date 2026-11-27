@@ -11,6 +11,7 @@ def _fixtures():
     dataset = {
         "status": "passed", "sequence_length": 1024,
         "source_document_count": 30, "source_provenance_reviewed": True,
+        "negative_position_policy": "first_divergence",
     }
     profile = {
         "parameters": EXPECTED_TARGET_PARAMETERS,
@@ -19,7 +20,7 @@ def _fixtures():
         "microbatch_size": 1,
         "effective_sequences_per_optimizer_step": 8,
         "amp_enabled": True,
-        "objective": {"name": "log_probability_margin"},
+        "objective": config["objective"],
         "config_sha256": "abc",
         "device_type": "cuda",
         "profile_steps": 5,
