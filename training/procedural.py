@@ -505,6 +505,8 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 "learning_rate": lr,
                 "loss": mean_loss_value,
                 "gradient_norm": grad_norm_value,
+                "gradient_norm_pre_clip": grad_norm_value,
+                "gradient_norm_post_clip": min(grad_norm_value, grad_clip),
                 "gradient_group_norms": group_gradient_norms,
                 "mean_forbidden_mass": sum(forbidden_masses) / len(forbidden_masses),
                 "max_forbidden_mass": max(maximum_forbidden_masses),
