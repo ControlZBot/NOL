@@ -39,24 +39,30 @@ def score_counterfactual_pairs(model, pairs: List[Dict], batch_size=8, device=No
     if not pairs:
         raise ValueError("no counterfactual pairs supplied")
     device = device or next(model.parameters()).device
+    if batch_size < 1:
+        raise ValueError("batch_size must be positive")
+    was_training = model.training
     model.eval()
     original_logps, negative_logps = [], []
-    for start in range(0, len(pairs), batch_size):
-        batch = pairs[start:start + batch_size]
-        lengths = [len(item["context"]) for item in batch]
-        width = max(lengths)
-        ids = torch.full((len(batch), width), RIGHT_PAD_BYTE, dtype=torch.long, device=device)
-        for row, item in enumerate(batch):
-            encoded = torch.tensor(item["context"], dtype=torch.long, device=device)
-            ids[row, :len(encoded)] = encoded
-        logits = model(ids).float()
-        log_probs = F.log_softmax(logits, dim=-1)
-        rows = torch.arange(len(batch), device=device)
-        last_positions = torch.tensor(lengths, device=device) - 1
-        original_ids = torch.tensor([item["original_byte"] for item in batch], device=device)
-        negative_ids = torch.tensor([item["negative_byte"] for item in batch], device=device)
-        original_logps.extend(log_probs[rows, last_positions, original_ids].cpu().tolist())
-        negative_logps.extend(log_probs[rows, last_positions, negative_ids].cpu().tolist())
+    try:
+        for start in range(0, len(pairs), batch_size):
+            batch = pairs[start:start + batch_size]
+            lengths = [len(item["context"]) for item in batch]
+            width = max(lengths)
+            ids = torch.full((len(batch), width), RIGHT_PAD_BYTE, dtype=torch.long, device=device)
+            for row, item in enumerate(batch):
+                encoded = torch.tensor(item["context"], dtype=torch.long, device=device)
+                ids[row, :len(encoded)] = encoded
+            logits = model(ids).float()
+            log_probs = F.log_softmax(logits, dim=-1)
+            rows = torch.arange(len(batch), device=device)
+            last_positions = torch.tensor(lengths, device=device) - 1
+            original_ids = torch.tensor([item["original_byte"] for item in batch], device=device)
+            negative_ids = torch.tensor([item["negative_byte"] for item in batch], device=device)
+            original_logps.extend(log_probs[rows, last_positions, original_ids].cpu().tolist())
+            negative_logps.extend(log_probs[rows, last_positions, negative_ids].cpu().tolist())
+    finally:
+        model.train(was_training)
 
     margins = [a - b for a, b in zip(original_logps, negative_logps)]
     return {
