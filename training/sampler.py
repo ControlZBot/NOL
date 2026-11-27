@@ -122,3 +122,17 @@ class ConstraintCurriculumSampler(StatefulRandomSampler):
         self.progress = min(1.0, max(0.0, float(state.get("curriculum_progress", 0.0))))
         self.order = order
         self.cursor = cursor
+
+
+def create_iterator_preserving_rng(loader):
+    """Create a num_workers=0 DataLoader iterator without consuming model RNG.
+
+    PyTorch draws an otherwise-unused worker base seed when an iterator is
+    created, even with zero workers. Restoring the CPU RNG keeps mid-epoch
+    checkpoint resume aligned with an uninterrupted run.
+    """
+    rng_state = torch.get_rng_state()
+    try:
+        return iter(loader)
+    finally:
+        torch.set_rng_state(rng_state)
