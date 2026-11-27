@@ -9,7 +9,7 @@ import numpy as np
 import torch
 import yaml
 from torch.utils.data import Dataset, DataLoader
-from training.sampler import StatefulRandomSampler, ConstraintCurriculumSampler
+from training.sampler import StatefulRandomSampler, ConstraintCurriculumSampler, create_iterator_preserving_rng
 from training.gradient_geometry import GradientGeometryTracker
 from tqdm import tqdm
 
@@ -326,7 +326,7 @@ def main():
         accumulation = max(1, int(training_cfg.get("grad_accum", 1)))
         eval_every = int(training_cfg.get("eval_every", 200))
         save_every = int(training_cfg.get("save_every", 500))
-        iterator = iter(train_loader)
+        iterator = create_iterator_preserving_rng(train_loader)
         step = start_step
         progress = tqdm(total=max_steps, initial=start_step, desc="NOL negative-only")
         while step < max_steps:
@@ -337,7 +337,7 @@ def main():
                 except StopIteration:
                     if isinstance(sampler, ConstraintCurriculumSampler):
                         sampler.set_progress(step / max(1, int(training_cfg["max_steps"])))
-                    iterator = iter(train_loader)
+                    iterator = create_iterator_preserving_rng(train_loader)
                     batch = next(iterator)
                 if bool(batch[1][:, 1:].any()):
                     micro_batches.append(batch)
