@@ -1,7 +1,7 @@
 import json
 
 from data.procedural_constraints import (
-    generate_tasks, verify_negative_labels, verify_path, write_dataset,
+    TransitionRules, generate_tasks, verify_negative_labels, verify_path, write_dataset,
 )
 
 
@@ -36,3 +36,16 @@ def test_generator_separates_optimizer_negatives_from_evaluator_answers(tmp_path
     assert "legal_next_states" not in training[0]
     assert "forbidden_next_byte_ids" in training[0]
     assert "solution_path" in evaluator[0]
+
+
+
+def test_transition_rules_reject_invalid_alphabets_and_steps():
+    import pytest
+    with pytest.raises(ValueError, match="state_count"):
+        TransitionRules(1, (1,))
+    with pytest.raises(ValueError, match="step_sizes"):
+        TransitionRules(12, ())
+    with pytest.raises(ValueError, match="duplicates"):
+        TransitionRules(12, (1, 1))
+    with pytest.raises(ValueError, match="one of step_sizes"):
+        TransitionRules(12, (1, 3), 2)
