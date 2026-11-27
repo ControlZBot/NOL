@@ -74,6 +74,23 @@ class ProceduralNegativeDataset(Dataset):
             source_state = int(record["source_state"])
             if not 0 <= source_state < rules.state_count:
                 raise ValueError(f"procedural source state outside rule alphabet in {split} row {index}")
+            step_a = rules.step_sizes[0]
+            step_b = rules.step_sizes[1] if len(rules.step_sizes) > 1 else 0
+            even_step = rules.require_even_source_for_step
+            expected_prefix = (
+                f"N={rules.state_count:02d};D={step_a:02d},{step_b:02d};"
+                f"E={even_step if even_step is not None else -1:02d};"
+                f"S={chr(ord('A') + source_state)};G="
+            )
+            if not context.startswith(expected_prefix) or not context.endswith(";"):
+                raise ValueError(f"procedural context does not encode its declared rule/source in {split} row {index}")
+            goal_symbol = context[len(expected_prefix):-1]
+            if (
+                len(goal_symbol) != 1
+                or not ord("A") <= ord(goal_symbol) < ord("A") + rules.state_count
+                or ord(goal_symbol) - ord("A") == source_state
+            ):
+                raise ValueError(f"procedural context goal is outside the task alphabet in {split} row {index}")
             forbidden_states = [value - ord("A") for value in actual]
             if not verify_negative_labels(rules, source_state, forbidden_states):
                 raise ValueError(f"procedural negative label violates no rule in {split} row {index}")
