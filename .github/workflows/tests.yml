@@ -14,6 +14,10 @@ on:
       - research/negative-provenance-v0.13
       - automation/kaggle-profile-runner
 
+concurrency:
+  group: nol-software-checks-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
