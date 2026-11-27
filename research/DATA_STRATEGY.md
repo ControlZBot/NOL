@@ -37,6 +37,14 @@ Hold out combinations of rules and symbol mappings so evaluation tests structura
 
 Start with deterministic verifiers. A candidate is rejected only when the rule engine can prove it violates a rule. Unknown or merely unobserved candidates remain unlabeled, not negative.
 
+### Scope of the current procedural generator
+
+The current implementation is narrower than a pathfinding or general puzzle-solving benchmark. It tests **local next-transition legality**: given the encoded rule signature and source state, suppress every state that the explicit transition rule forbids. The context also contains a goal symbol, and the generator computes an evaluator-only valid path, but neither the goal nor the path determines the optimizer's negative labels. The evaluator reports local forbidden/legal probability mass; it does not yet score whether NOL finds or constructs the path to the goal.
+
+Likewise, the current NAPS smoke check verifies shared-transition wiring, finite latent trajectories, and tensor shapes. It does not feed a symbolic verifier's constraint feedback into NAPS, rank candidate paths, or demonstrate solution search. Those capabilities remain unimplemented and must not be inferred from a passing smoke test.
+
+Treat the current dataset as a controlled **rule-conditioned exclusion experiment**, not evidence of path planning, puzzle solving, or general reasoning. A later pathfinding benchmark would need its own explicit objective-independent verifier and evaluation protocol, while keeping all optimizer signals strictly negative-only.
+
 ## Smoke-test layers
 
 1. **Software smoke:** CPU tests with tiny synthetic fixtures. This checks tensor shapes, objective math, gradients, checkpoint/resume, and data plumbing. It is not a training result.
