@@ -228,3 +228,90 @@ The next work is implementation, integration, testing, and audit—not another r
 The v0.13 provenance, v0.14 unified constraint architecture, v0.15 experience-memory work, and Kaggle automation remain separate draft research PRs until reviewed. This plan is a new draft research increment. No PR is merged by this plan.
 
 No accelerator run, reviewed-data smoke test, full training run, or merge is authorized by this document.
+
+
+## 10. Learning-signal strategy: negative, positive, and combined experiments
+
+The ecosystem does not assume that one supervision philosophy must solve every learning problem. It uses one training framework with explicit, auditable objective profiles and schedules.
+
+### Reference negative objective
+
+Preserve the current strict-negative objective as the reference hypothesis. It penalizes probability assigned to marked negative continuations. It does not identify a unique correct alternative and must not be described as doing so.
+
+### Positive objective candidate
+
+The first positive-learning comparison should be a conventional causal next-byte cross-entropy objective using clean next-byte targets. This is a deliberately clear baseline, not a commitment to use it in every experiment.
+
+Positive targets provide information about which continuation occurred in the training data. This can fill information gaps that negative constraints alone cannot resolve, but it changes the learning hypothesis and may introduce memorization, dataset bias, or interference with previously learned representations.
+
+### Schedules to compare
+
+Implement these as schedules/profiles in the same trainer, not separate model forks:
+
+1. **Negative-only reference:** optimize only the current negative objective.
+2. **Positive-only reference:** optimize causal next-byte cross-entropy from random initialization, using the same architecture and comparable data/compute where feasible. This isolates what positive supervision contributes.
+3. **Sequential negative → positive:** train a defined negative-only phase, then continue from that checkpoint with positive next-byte learning. Measure retention and forgetting of negative-phase behavior.
+4. **Joint objective:** optimize a declared weighted combination of negative and positive losses on the same training schedule. Log each component separately and measure gradient interaction.
+5. **Alternating schedule:** alternate explicitly bounded negative and positive phases or batches. Measure oscillation, interference, and retention.
+6. **Optional staged return:** if sequential learning forgets earlier behavior, test revisiting negative constraints after positive learning. This is an experiment, not an assumed fix.
+
+For every profile:
+- record the exact objective terms, weights, schedule, data provenance, and optimizer state;
+- use matched initializations and comparable compute for fair comparisons;
+- evaluate both positive-task performance and negative-constraint compliance;
+- measure forgetting before and after each phase;
+- include multiple seeds;
+- never attribute a hybrid result to strict negative-only learning.
+
+Do not assume loss magnitudes are comparable. Before combining terms, inspect scale, gradient norms, direction conflicts, and sensitivity to weights. A combined loss is not automatically better than staged training.
+
+## 11. What kind of sequence generation and training NOL uses
+
+### Default: causal autoregressive byte prediction
+
+The current NCFN design is a causal byte-level sequence model with a 256-byte output vocabulary. Its natural baseline generation method is autoregressive: predict a byte distribution from the preceding context, select/sample a byte, append it to the context, and repeat.
+
+During positive next-byte training, the model receives a sequence prefix and is trained against the actual next byte at each eligible position (teacher-forced causal training). The target at a position is the next byte, not the current input byte.
+
+During strict-negative training, the same causal architecture receives corrupted/context sequences and the negative objective penalizes designated forbidden continuation bytes. It does not receive a clean positive next-byte target in that strict-negative profile.
+
+At inference, the baseline language-generation path is byte-by-byte autoregressive decoding. Bytes are not words or tokens: UTF-8 characters and words may span multiple bytes. Decoding can therefore require multiple byte steps to produce a human-readable character or word.
+
+### NAPS: iterative latent computation before/during readout
+
+NAPS adds recurrent latent-state evolution and optional pathway branching. This is a different computational process from diffusion over a corrupted text sequence. It may refine internal representations over multiple recurrent steps before a candidate byte distribution is read out. The first prototype should test this independently of changing the output-generation objective.
+
+### Diffusion and denoising: separate research direction, not the default
+
+Diffusion-style text generation usually requires a defined corruption/noising process and a model trained to denoise or reconstruct partially corrupted sequences over iterative steps. It is not simply another name for recurrent neural computation.
+
+The current causal byte-level NCFN and negative-only objective do not constitute a text diffusion model. A genuine diffusion/denoising experiment would need a carefully specified corruption schedule, training target, attention/causality policy, sampling procedure, and evaluation. It may also require a distinct readout or sequence-training path.
+
+Keep diffusion/denoising as a possible later experiment within the unified framework, but do not replace the current autoregressive baseline or delay the first model for it. Compare it only after the basic model and NAPS experiments are measurable.
+
+## 12. Future experimental feature: Dream Consolidation
+
+**Status: future / experimental; explicitly out of scope for the first model.**
+
+Dream Consolidation is a proposed offline learning and consolidation process that runs while the deployed AI is inactive. It would use experiences and information accumulated during active operation to produce persistent improvements that remain available in later sessions.
+
+The intended idea is not merely to replay recent conversation data or perform ordinary blind fine-tuning. The research goal is to investigate whether the system can:
+- organize accumulated experiences;
+- extract reusable patterns, procedures, and relationships;
+- identify repeated or mutually reinforcing evidence;
+- distinguish verified information from uncertain or contradictory records;
+- consolidate selected knowledge into persistent representations or model parameters;
+- preserve previous capabilities and provide rollback/versioning.
+
+This is not yet a specified algorithm. Possible implementations could involve memory consolidation, replay with provenance, representation consolidation, parameter updates, or combinations. These alternatives must be compared rather than assumed equivalent.
+
+Required safeguards and research questions:
+- no automatic training on every raw conversation;
+- explicit data retention and user/privacy controls;
+- provenance and verification checks before consolidation;
+- held-out regression tests and forgetting measurements;
+- isolated snapshots, rollback, and versioned updates;
+- protection against poisoning, false memories, and contradictory experiences;
+- clear separation between memory storage and actual parameter learning.
+
+Dream Consolidation is not part of the first NOL model, first training run, or current implementation gate. Keep it listed as a future experimental direction only.
