@@ -409,8 +409,7 @@ def main():
                 row["val_id_memory_rms"] = id_metrics.get("mean_layer_memory_rms", "")
                 row["val_id_inhibition_rms"] = id_metrics.get("mean_layer_inhibition_rms", "")
                 model.train()
-                print(f"
-validation step={step}: in_distribution={id_metrics} out_of_distribution={ood_metrics}")
+                print(f"\nvalidation step={step}: in_distribution={id_metrics} out_of_distribution={ood_metrics}")
 
             writer.writerow(row)
             if step % 20 == 0:
