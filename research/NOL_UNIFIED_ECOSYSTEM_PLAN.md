@@ -18,14 +18,14 @@ The ecosystem has one shared:
 
 Research experiments may enable or disable objective terms, architectural subsystems, runtime mechanisms, or supervision channels through explicit configuration. These are **experiment profiles over one framework**, not separate products or incompatible model families.
 
-The original negative-only learning hypothesis remains a first-class baseline. It is not a permanent restriction on every experiment in the ecosystem. Any non-negative learning signal must be explicit, separately logged, and attributable in results. Never describe a hybrid result as evidence that strict negative-only learning alone produced the capability.
+The first model and the current NOL learning plan remain strictly negative-only. Positive targets, positive rewards, and hybrid objectives are out of scope. Future changes to this boundary require a separate explicit decision; they are not implicit experiment profiles.
 
 ## 2. Locked design decisions
 
 1. Preserve the custom NOL Constraint-Field Network (NCFN) lineage; do not replace it with a Transformer or add self-attention as a default design.
 2. Keep random initialization for foundational training experiments. No pretrained language model weights are silently imported.
 3. Preserve strict negative-only optimization as the reference experiment and scientific hypothesis.
-4. Build one configurable training framework that can run strict-negative and explicitly declared alternative experiments.
+4. Build one configurable training framework whose current first-model profiles all use negative-only signals. Objective variants must be explicit, independently logged, and ablatable.
 5. Make Neural Activation Pathway Search (NAPS) a first-class research subsystem, designed to work with the shared neural core rather than being tied to one objective.
 6. Treat recurrent latent computation as a candidate mechanism; do not assume it solves puzzles until controlled experiments demonstrate that.
 7. Do not include adaptive-thinking/difficulty-gated capability as a required feature. NOL should have its designed reasoning capability available by default. Ordinary engineering optimizations for memory and throughput remain allowed.
@@ -117,11 +117,11 @@ Memory retrieval must not silently become positive optimizer supervision in a st
 
 ### E. Unified training and objective framework
 
-Implement one trainer and one model interface. Objectives should be composable through explicit, named configuration entries, with strict provenance for every signal.
+Implement one trainer and one model interface. Negative-only objective variants should be selected through explicit, named configuration entries, with strict provenance for every forbidden outcome or violated constraint.
 
 The framework must support:
-- **strict-negative profile:** only the existing negative-only objective contributes to parameter updates;
-- **research profiles:** may add explicitly declared structural, relational, consistency, or positive outcome signals;
+- **strict-negative profiles:** only explicitly forbidden outcomes or violated constraints contribute to parameter updates;
+- multiple negative-only objective variants, with no positive next-byte targets, positive cross-entropy, or reward-based success signals;
 - per-term loss logging and gradient attribution where practical;
 - reproducible seeds, data splits, sampler state, and checkpoint/resume;
 - objective-level and subsystem-level ablations.
@@ -136,10 +136,9 @@ All experiments use the same framework and compatible architecture definitions w
 
 | Experiment profile | Purpose | What it can establish |
 |---|---|---|
-| Strict negative-only | Preserve the original hypothesis | What the negative-only objective achieves under controlled conditions |
-| Negative-only + NAPS | Test recurrent pathway exploration with strict-negative weights | Whether NAPS improves task solving without adding positive optimizer signals |
-| Explicit structural signals | Test whether declared structural guidance improves representations | Whether those signals help, separately from negative-only learning |
-| Hybrid objective | Test whether limited positive/verified outcomes unlock additional capability | What the broader learning ecosystem can achieve, without attributing it solely to negative-only learning |
+| Strict negative-only reference | Preserve the original hypothesis | What the reference negative-only objective achieves under controlled conditions |
+| Negative-only objective variants | Compare local, unlikelihood, multi-negative set, and sequence-level forbidden-outcome penalties | Which explicitly negative-only objective behaves best under controlled conditions |
+| Negative-only + NAPS | Test recurrent pathway exploration without positive optimizer signals | Whether NAPS improves held-out task solving at matched compute |
 
 These are configurations and experiment records in one framework. They are not NOL-C/NOL-H forks.
 
@@ -201,7 +200,7 @@ Ablations must include:
 - no constraint feedback;
 - no branch comparison;
 - no experience retrieval;
-- strict-negative vs explicitly declared alternative objective profiles.
+- reference negative-only objective vs separately tested negative-only objective variants.
 
 If NAPS does not outperform a matched-compute baseline, simplify or reject the mechanism. Do not preserve it merely because it is novel.
 
@@ -213,7 +212,7 @@ If NAPS does not outperform a matched-compute baseline, simplify or reject the m
 - Multi-path exploration can multiply compute and memory costs.
 - A learned pathway score can reward internally consistent but incorrect states.
 - External memory can retrieve misleading experiences or leak answers from evaluation data.
-- Structural or positive auxiliary signals can change the scientific question; record them explicitly.
+- Weak or ambiguous negative labels can make the learning problem underdetermined; reject labels that are not supported by explicit rules or careful validity review.
 - Symbolic closure utilities do not demonstrate that the neural network learned relational reasoning.
 - Human-brain analogies are inspiration, not evidence of biological equivalence.
 
