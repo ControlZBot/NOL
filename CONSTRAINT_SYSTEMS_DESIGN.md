@@ -103,6 +103,8 @@ Supported declared rules:
 | precedes(A,B), precedes(B,C) | precedes(A,C) | Strict ordering is transitive |
 | not_before(A,B), not_equal(A,B) | precedes(B,A) | Only when total_order=True |
 | not_after(A,B), not_equal(A,B) | precedes(A,B) | Only when total_order=True |
+| minimum_of(A, D), B in declared domain D | precedes(A,B) | Only when total_order=True and D is explicitly supplied |
+| maximum_of(A, D), B in declared domain D | precedes(B,A) | Only when total_order=True and D is explicitly supplied |
 
 Strict-order cycles produce self-precedence contradictions. The engine does not infer that a cat is an apple, parse arbitrary prose, infer category membership, or invent an ordering from a negative byte label.
 
