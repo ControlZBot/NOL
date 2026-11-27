@@ -73,9 +73,10 @@ def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=Non
             valid_positions = mask.any(dim=-1)
             rows = torch.arange(logits.shape[0], device=device)[:, None, None].expand_as(ids)
             cols = torch.arange(logits.shape[1], device=device)[None, :, None].expand_as(ids)
-            selected_mass = torch.zeros_like(valid_positions, dtype=probabilities.dtype)
+            class_mask = torch.zeros_like(probabilities, dtype=torch.bool)
             if bool(mask.any()):
-                selected_mass[rows[mask], cols[mask]] += probabilities[rows[mask], cols[mask], ids[mask]]
+                class_mask[rows[mask], cols[mask], ids[mask]] = True
+            selected_mass = (probabilities * class_mask).sum(dim=-1)
             valid_mass = selected_mass[valid_positions]
             if valid_mass.numel():
                 mass_sum += float(valid_mass.sum())
