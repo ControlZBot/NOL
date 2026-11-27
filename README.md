@@ -13,8 +13,9 @@ NCFN processes byte sequences using the following components:
 3. **Prefix associative memory** — Gated values are accumulated with causal prefix sums to form a history-dependent state without self-attention.
 4. **Inhibitory pathway** — A learned proposal and gate produce an explicit contribution that is subtracted from the field.
 5. **Gated field update** — Nonlinear projection, channel gating, residual updates, and RMS normalization update the sequence representation.
+6. **Unified constraint field** — A low-rank causal subsystem combines multi-timescale memory, conflict sensing, relationship propagation, predictive state, feature-group competition, resonance, and consolidation.
 
-NCFN does not use Transformer blocks or self-attention.
+NCFN does not use Transformer blocks or self-attention. An explicit relational-closure utility supports controlled symmetry/transitivity experiments; it is not natural-language parsing and does not provide optimizer targets.
 
 ### Reference configuration
 
@@ -27,7 +28,7 @@ NCFN does not use Transformer blocks or self-attention.
 | Input vocabulary | 257 |
 | Output vocabulary | 256 |
 | Local filter kernels | 3, 9, 27 |
-| Trainable parameters | 99,761,664 |
+| Trainable parameters | 115,271,536 |
 
 ## Negative-only objective
 
