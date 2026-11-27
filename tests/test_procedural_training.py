@@ -74,6 +74,18 @@ training:
     }
     assert set(test_report["starting_metrics"]) == set(test_report["metrics"])
     assert test_report["training_history"]
+    first_step = test_report["training_history"][0]
+    assert first_step["optimizer_update_applied"] is True
+    assert first_step["gradient_norm_pre_clip"] > 0
+    assert first_step["gradient_norm_post_clip"] <= 1.0
+    assert first_step["mean_forbidden_mass"] >= 0.0
+    assert first_step["max_forbidden_mass"] >= first_step["mean_forbidden_mass"]
+    assert 0.0 <= first_step["active_fraction_over_budget"] <= 1.0
+    assert set(first_step["gradient_group_norms"]) == {
+        "embedding", "local_field", "prefix_memory", "inhibitory_stream",
+        "unified_constraint_field", "field_projection", "feed_forward", "normalization"
+    }
+    assert all(np.isfinite(value) for value in first_step["gradient_group_norms"].values())
     assert "top1_legal_rate" in test_report["metrics"]["test_in_distribution"]
     assert "top1_class_counts" in test_report["metrics"]["test_in_distribution"]
     assert "max_top1_class_fraction" in test_report["metrics"]["test_in_distribution"]
