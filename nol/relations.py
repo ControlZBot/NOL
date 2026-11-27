@@ -7,7 +7,7 @@ inference tests do not silently treat arbitrary prose as formal logic.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable, List, Tuple
+from typing import Dict, Iterable, List, Tuple
 
 Fact = Tuple[str, str, str]
 
@@ -37,6 +37,7 @@ def derive_constraint_closure(
     max_rounds: int = 32,
     max_facts: int = 10000,
     total_order: bool = False,
+    domains: Dict[str, Iterable[str]] | None = None,
 ) -> ClosureResult:
     """Derive symmetry and transitivity under declared relation semantics.
 
@@ -53,6 +54,16 @@ def derive_constraint_closure(
     if max_rounds < 1 or max_facts < 1:
         raise ValueError("max_rounds and max_facts must be positive")
     known: set[Fact] = set()
+    normalized_domains = {}
+    for domain_name, members in (domains or {}).items():
+        if not isinstance(domain_name, str) or not domain_name:
+            raise ValueError("domain names must be non-empty strings")
+        member_list = list(members)
+        if any(not isinstance(member, str) or not member for member in member_list):
+            raise ValueError("domain members must be non-empty strings")
+        if len(set(member_list)) != len(member_list):
+            raise ValueError(f"domain {domain_name!r} contains duplicate members")
+        normalized_domains[domain_name] = tuple(member_list)
     for fact in facts:
         if len(fact) != 3 or not all(isinstance(part, str) and part for part in fact):
             raise ValueError(f"invalid relation fact: {fact!r}")
@@ -83,6 +94,16 @@ def derive_constraint_closure(
                     if candidate not in known:
                         additions.append(DerivedFact(
                             *candidate, "total_order_complement", ((subject, relation, obj),)
+                        ))
+            if total_order and relation in {"minimum_of", "maximum_of"}:
+                for member in normalized_domains.get(obj, ()):
+                    if member == subject:
+                        continue
+                    candidate = ((subject, "precedes", member) if relation == "minimum_of"
+                                 else (member, "precedes", subject))
+                    if candidate not in known:
+                        additions.append(DerivedFact(
+                            *candidate, "domain_extremum", ((subject, relation, obj),)
                         ))
 
         precedes = [(s, o) for s, r, o in snapshot if r == "precedes"]
