@@ -28,10 +28,10 @@ optimizer:
 training:
   batch_size: 4
   grad_accum: 2
-  warmup_steps: 10
-  max_steps: 100
-  eval_every: 25
-  save_every: 50
+  warmup_steps: 20
+  max_steps: 300
+  eval_every: 50
+  save_every: 150
   grad_clip: 1.0
   num_workers: 0
   amp: true
