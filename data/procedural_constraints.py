@@ -148,6 +148,8 @@ def generate_tasks(*, seed: int = 1337, per_rule: int = 12) -> dict[str, list[Co
                     forbidden_next_states=forbidden,
                     # The output head predicts all 256 byte IDs. Mark every
                     # byte outside the explicitly legal next-state set negative.
+                    # This closes the out-of-alphabet escape route seen in the
+                    # first GPU run without adding any positive target or reward.
                     forbidden_next_byte_ids=tuple(
                         byte_id for byte_id in range(256)
                         if byte_id not in {ord(SYMBOLS[state]) for state in legal}
