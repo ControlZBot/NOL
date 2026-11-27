@@ -65,3 +65,19 @@ def test_invalid_memory_records_are_rejected(tmp_path):
             record_id="bad", task_key="k", content="c",
             status="verified", confidence=1.5,
         ))
+
+
+
+def test_memory_rejects_reuse_of_record_id_with_different_content(tmp_path):
+    memory = ExperienceMemory(tmp_path / "memory.sqlite3")
+    original = Experience(
+        record_id="immutable", task_key="task", content="first record",
+        provenance="source-a",
+    )
+    conflicting = Experience(
+        record_id="immutable", task_key="task", content="different record",
+        provenance="source-b",
+    )
+    assert memory.add(original)
+    with pytest.raises(ValueError, match="different experience content"):
+        memory.add(conflicting)
