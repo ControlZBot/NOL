@@ -146,6 +146,10 @@ The target configuration enables detached hard-negative weighting for the margin
 
 This changes relative emphasis only among negative labels. It does not create positive targets, reward an alternative byte, or change which positions are supervised. It is a batch-local adaptive mechanism, not a persistent memory of violations across optimizer steps.
 
-## Research features requiring separate experiments
+## Training-side mechanisms
 
-Constraint curriculum scheduling and gradient-geometry tracking remain separate research experiments rather than silently active optimizer behavior. They must be added with deterministic resume semantics, measured overhead, and tests before enabling them in a long run. The symbolic relation utility and model's internal propagation are not substitutes for those experiments.
+- **Constraint curriculum:** an optional checkpointable sampler gradually expands the eligible training subset from lower to higher negative-mask density. Density is only a corruption-complexity proxy, not a semantic difficulty label. Its permutation, cursor, and progress are stored in checkpoints. The target config enables it with an initial 25% subset.
+- **Adaptive negative pressure:** a detached, batch-local weighting scheme gives greater relative weight to currently higher-probability forbidden continuations. It is normalized to mean one and never rewards alternatives. It is enabled for the target margin objective.
+- **Gradient geometry:** an optional per-layer sketch tracks cosine similarity between successive optimizer-step gradient signatures. It is diagnostic only and never modifies gradients. The signature is an approximation based on per-parameter chunk means, not an exact full-gradient cosine. The target config enables 16 chunks.
+
+These mechanisms are experimental. Curriculum ordering can change which negative examples are seen early; adaptive pressure changes relative emphasis among negative labels; gradient geometry adds measurement overhead. Their effects must be isolated with ablations and multiple seeds before interpreting any training result.
