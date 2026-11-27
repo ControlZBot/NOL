@@ -12,7 +12,7 @@ def _validate(logits, negative_targets, negative_mask):
     return mask
 
 
-def masked_log_probability_margin_loss(logits, negative_targets, negative_mask, margin=None):
+def masked_log_probability_margin_loss(logits, negative_targets, negative_mask, margin=None, position_weights=None):
     """Push explicitly negative targets below a probability margin.
 
     This is the primary from-random-initialization objective. It minimizes a
@@ -30,7 +30,15 @@ def masked_log_probability_margin_loss(logits, negative_targets, negative_mask, 
         raise ValueError("margin must be between 0 and 1")
     log_margin = torch.log(torch.tensor(float(margin), device=logits.device))
     per_item = F.relu(selected_log_p - log_margin)
-    loss = per_item.mean()
+    if position_weights is None:
+        loss = per_item.mean()
+    else:
+        if position_weights.shape != negative_mask.shape:
+            raise ValueError("position_weights must match negative_mask shape")
+        selected_weights = position_weights.to(device=logits.device, dtype=per_item.dtype)[mask].detach()
+        if not bool(torch.isfinite(selected_weights).all()) or bool((selected_weights < 0).any()):
+            raise ValueError("position_weights must be finite and non-negative")
+        loss = (per_item * selected_weights).sum() / selected_weights.sum().clamp_min(1e-8)
     selected_p = selected_log_p.detach().exp()
     diagnostics = {
         "negative_count": int(mask.sum().item()),
@@ -38,21 +46,60 @@ def masked_log_probability_margin_loss(logits, negative_targets, negative_mask, 
         "max_negative_probability": selected_p.max(),
         "active_fraction": (selected_log_p.detach() > log_margin).float().mean(),
         "margin": float(margin),
+        "mean_position_weight": (selected_weights.mean() if position_weights is not None else torch.ones((), device=logits.device)),
     }
     return loss, diagnostics
 
 
-def masked_unlikelihood_loss(logits, negative_targets, negative_mask, eps=1e-7):
+def masked_unlikelihood_loss(logits, negative_targets, negative_mask, eps=1e-7, position_weights=None):
     """Classic unlikelihood ablation over explicitly negative targets only."""
     mask = _validate(logits, negative_targets, negative_mask)
     targets = negative_targets.to(device=logits.device, dtype=torch.long)
     log_probs = F.log_softmax(logits.float(), dim=-1)
     selected_log_p = log_probs[mask].gather(-1, targets[mask].unsqueeze(-1)).squeeze(-1)
     selected_p = selected_log_p.exp().clamp(max=1.0 - eps)
-    loss = -torch.log1p(-selected_p).mean()
+    per_item = -torch.log1p(-selected_p)
+    if position_weights is None:
+        loss = per_item.mean()
+    else:
+        if position_weights.shape != negative_mask.shape:
+            raise ValueError("position_weights must match negative_mask shape")
+        selected_weights = position_weights.to(device=logits.device, dtype=per_item.dtype)[mask].detach()
+        if not bool(torch.isfinite(selected_weights).all()) or bool((selected_weights < 0).any()):
+            raise ValueError("position_weights must be finite and non-negative")
+        loss = (per_item * selected_weights).sum() / selected_weights.sum().clamp_min(1e-8)
     diagnostics = {
         "negative_count": int(mask.sum().item()),
         "mean_negative_probability": selected_p.detach().mean(),
         "max_negative_probability": selected_p.detach().max(),
     }
     return loss, diagnostics
+
+
+
+def adaptive_negative_pressure_weights(
+    logits, negative_targets, negative_mask, *,
+    min_weight=0.5, max_weight=2.0, power=0.5,
+):
+    """Detached hard-negative weighting based only on currently forbidden mass.
+
+    More probable forbidden continuations receive more optimization weight.
+    Weights are normalized to mean one over selected positions, so this changes
+    relative pressure rather than the overall loss scale. No positive target
+    or alternative-class reward is introduced.
+    """
+    mask = _validate(logits, negative_targets, negative_mask)
+    if not 0.0 < float(min_weight) <= float(max_weight):
+        raise ValueError("weights must satisfy 0 < min_weight <= max_weight")
+    if float(power) < 0.0:
+        raise ValueError("power must be non-negative")
+    targets = negative_targets.to(device=logits.device, dtype=torch.long)
+    with torch.no_grad():
+        log_probs = F.log_softmax(logits.float(), dim=-1)
+        selected = log_probs[mask].gather(-1, targets[mask].unsqueeze(-1)).squeeze(-1).exp()
+        relative = selected / selected.mean().clamp_min(1e-8)
+        weights = relative.clamp(float(min_weight), float(max_weight)).pow(float(power))
+        weights = weights / weights.mean().clamp_min(1e-8)
+        full = torch.ones_like(negative_mask, dtype=torch.float32, device=logits.device)
+        full[mask] = weights
+    return full.detach()
