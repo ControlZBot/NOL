@@ -6,7 +6,7 @@
 
 - Input: causal NCFN feature tensor `[batch, time, dim]`.
 - Branch initialization: one learned branch code per candidate pathway.
-- Shared transition: the same proposal and gate projections are reused for every branch and recurrent step.
+- Integrated transition: the wrapper can bind to the exact selected `ConstraintFieldLayer` object owned by the NCFN. Its existing parameters are reused across branches and recurrent steps; the wrapper does not own a duplicate copy.
 - Output: complete trajectory tensor `[steps + 1, batch, branches, time, dim]`.
 - Bounded work: both recurrent steps and branch count are fixed in configuration.
 - Causality: the module does not mix information across time positions. It relies on its input features already being causal.
@@ -15,11 +15,11 @@
 
 This is not yet a complete search algorithm. It does not rank pathways, prune or merge branches, detect convergence, decode answers, or verify solutions. `NOLFieldNetwork.forward_activation_trace()` exposes the embedding plus each real NCFN layer activation. `inspect_feature_intervention()` performs a controlled channel ablation and measures downstream feature/logit changes; this is a causal diagnostic, not proof that a channel has a human-readable meaning. It does not inspect model weights or claim that activation magnitude means correctness. Those additions require a defensible evaluation signal and controlled tests.
 
-The module is not connected to the training loss and does not change the strict-negative optimizer path. Its parameters are not trained by the current trainer. Integration is gated on a controlled experiment showing benefit over a matched-compute baseline.
+Activation tracing, exact shared-layer binding, and channel-intervention diagnostics are integrated with `NOLFieldNetwork`. The procedural trainer currently trains the NCFN with sparse multi-negative constraints; NAPS remains an inference-time research mechanism and is not yet trained end-to-end or allowed to alter the loss. Integration into the optimization objective remains gated on matched-compute evidence.
 
 ## Initial tests
 
-The test suite checks tensor shape, finite values, gradient flow, deterministic state-dict restoration, input validation, causal position isolation, exact NCFN-layer object reuse, and activation-intervention plumbing. These are software invariants, not evidence that NAPS solves puzzles.
+The test suite checks tensor shape, finite values, gradient flow, deterministic state-dict restoration, input validation, causal position isolation, exact NCFN-layer object reuse, and activation-intervention plumbing. A separate procedural training test exercises the sparse negative-only trainer. These are software invariants, not evidence that NAPS solves puzzles.
 
 ## Next experimental data
 
