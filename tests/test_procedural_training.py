@@ -28,7 +28,7 @@ def test_procedural_training_entry_runs_optimizer_validation_and_test(tmp_path, 
     config_path = tmp_path / "config.yaml"
     config_path.write_text("""seed: 5
 objective:
-  name: negative_set_mass
+  name: negative_set_log_odds
   mass_budget: 0.01
 model:
   vocab_size: 257
@@ -68,12 +68,15 @@ training:
     assert (tmp_path / "run" / "checkpoint_final.pt").exists()
     test_report = json.loads((tmp_path / "run" / "test_report.json").read_text())
     assert test_report["evaluation_only"] is True
+    assert test_report["objective"]["name"] == "negative_set_log_odds"
     assert set(test_report["metrics"]) == {
         "train", "validation", "test_in_distribution", "test_held_out_rules"
     }
     assert set(test_report["starting_metrics"]) == set(test_report["metrics"])
     assert test_report["training_history"]
     assert "top1_legal_rate" in test_report["metrics"]["test_in_distribution"]
+    assert "top1_class_counts" in test_report["metrics"]["test_in_distribution"]
+    assert "max_top1_class_fraction" in test_report["metrics"]["test_in_distribution"]
 
     # Resume from the first optimizer checkpoint and require exact equality
     # with the uninterrupted two-step run.
