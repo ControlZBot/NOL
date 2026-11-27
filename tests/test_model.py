@@ -127,6 +127,8 @@ def test_unified_constraint_field_is_integrated_and_causal():
     assert a.shape == (1, 16, 256)
     assert torch.allclose(a[:, :10], b[:, :10], atol=1e-6, rtol=1e-5)
     assert "constraint_delta_rms" in traces[0]
+    assert "conflict_mean" in traces[0]
+    assert "competition_entropy" in traces[0]
     assert all(torch.isfinite(torch.tensor(v)) for row in traces for v in row.values())
     report = model.architecture_report()
     assert report["uses_unified_constraint_field"] is True
