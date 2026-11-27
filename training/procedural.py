@@ -218,6 +218,10 @@ def evaluate_procedural(
     legal_class_count_sum = 0.0
     loss_sum = 0.0
     top1_class_counts = torch.zeros(256, dtype=torch.long)
+    forbidden_mass_values = []
+    legal_mass_values = []
+    top1_confidence_values = []
+    entropy_values = []
     batches = 0
     sample_offset = 0
     with _temporary_eval_mode(model), torch.no_grad():
@@ -271,18 +275,31 @@ def evaluate_procedural(
                 )
                 top1_is_legal = legal_mask.gather(1, top1_ids[:, None]).squeeze(1)
                 legal_mass_sum += float(legal_mass.sum())
+                legal_mass_values.extend(legal_mass.detach().cpu().tolist())
+                forbidden_mass_values.extend(valid_mass.detach().cpu().tolist())
                 out_of_alphabet_mass_sum += float(out_of_alphabet_mass.sum())
                 illegal_in_alphabet_mass_sum += float(illegal_in_alphabet_mass.sum())
                 top1_legal_sum += float(top1_is_legal.float().sum())
-                top1_confidence_sum += float(final_probabilities.max(dim=-1).values.sum())
+                top1_confidence = final_probabilities.max(dim=-1).values
+                top1_confidence_sum += float(top1_confidence.sum())
+                top1_confidence_values.extend(top1_confidence.detach().cpu().tolist())
                 legal_class_count_sum += float(legal_mask.sum(dim=-1).float().sum())
                 final_entropy = -(
                     final_probabilities * final_probabilities.clamp_min(1e-12).log()
                 ).sum(dim=-1)
                 entropy_sum += float(final_entropy.sum())
+                entropy_values.extend(final_entropy.detach().cpu().tolist())
             sample_offset += tokens.shape[0]
             batches += 1
     denominator = position_count or 1
+    def quantiles(values):
+        if not values:
+            return {"p10": float("nan"), "p50": float("nan"), "p90": float("nan")}
+        return {
+            "p10": float(np.percentile(values, 10)),
+            "p50": float(np.percentile(values, 50)),
+            "p90": float(np.percentile(values, 90)),
+        }
     return {
         "mean_negative_set_loss": loss_sum / denominator if position_count else float("nan"),
         "mean_forbidden_set_mass": mass_sum / denominator if position_count else float("nan"),
@@ -303,6 +320,12 @@ def evaluate_procedural(
         "max_top1_class_fraction": (
             float(top1_class_counts.max()) / position_count if position_count else float("nan")
         ),
+        "sample_count": position_count,
+        "top1_legal_count": int(top1_legal_sum),
+        "forbidden_mass_quantiles": quantiles(forbidden_mass_values),
+        "legal_mass_quantiles": quantiles(legal_mass_values),
+        "top1_confidence_quantiles": quantiles(top1_confidence_values),
+        "output_entropy_quantiles_nats": quantiles(entropy_values),
     }
 
 def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str | None = None):
@@ -595,7 +618,12 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
             if eval_every > 0 and (step + 1) % eval_every == 0:
                 row["train"] = evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget, objective_name=objective_name)
                 row["validation"] = evaluate_procedural(model, validation, batch_size, device, mass_budget=mass_budget, objective_name=objective_name)
-                # Evaluation only: never used for gradients, optimizer control, or checkpoint selection.
+                # Both test splits are evaluation-only: never used for gradients,
+                # optimizer control, or checkpoint selection.
+                row["test_in_distribution"] = evaluate_procedural(
+                    model, test, batch_size, device,
+                    mass_budget=mass_budget, objective_name=objective_name,
+                )
                 row["test_held_out_rules"] = evaluate_procedural(
                     model, held_out_test, batch_size, device,
                     mass_budget=mass_budget, objective_name=objective_name,
