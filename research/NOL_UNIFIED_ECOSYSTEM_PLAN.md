@@ -1,0 +1,230 @@
+# NOL Unified Ecosystem — Architecture and Research Plan
+
+**Status:** Design baseline; not yet implemented or experimentally validated  
+**Target line:** v0.16 research  
+**Parent:** v0.15 parallel experience system  
+**Purpose:** Freeze the current direction, define one coherent framework, and provide the implementation plan before any further training.
+
+## 1. Project direction
+
+NOL is one unified AI research ecosystem. It is not a collection of separately maintained NOL-C, NOL-H, or other model forks.
+
+The ecosystem has one shared:
+- neural architecture and parameterization;
+- training and experiment framework;
+- data and provenance pipeline;
+- checkpoint, evaluation, and reproducibility infrastructure;
+- inference runtime and reasoning interface.
+
+Research experiments may enable or disable objective terms, architectural subsystems, runtime mechanisms, or supervision channels through explicit configuration. These are **experiment profiles over one framework**, not separate products or incompatible model families.
+
+The original negative-only learning hypothesis remains a first-class baseline. It is not a permanent restriction on every experiment in the ecosystem. Any non-negative learning signal must be explicit, separately logged, and attributable in results. Never describe a hybrid result as evidence that strict negative-only learning alone produced the capability.
+
+## 2. Locked design decisions
+
+1. Preserve the custom NOL Constraint-Field Network (NCFN) lineage; do not replace it with a Transformer or add self-attention as a default design.
+2. Keep random initialization for foundational training experiments. No pretrained language model weights are silently imported.
+3. Preserve strict negative-only optimization as the reference experiment and scientific hypothesis.
+4. Build one configurable training framework that can run strict-negative and explicitly declared alternative experiments.
+5. Make Neural Activation Pathway Search (NAPS) a first-class research subsystem, designed to work with the shared neural core rather than being tied to one objective.
+6. Treat recurrent latent computation as a candidate mechanism; do not assume it solves puzzles until controlled experiments demonstrate that.
+7. Do not include adaptive-thinking/difficulty-gated capability as a required feature. NOL should have its designed reasoning capability available by default. Ordinary engineering optimizations for memory and throughput remain allowed.
+8. Keep parallel exploration, persistent experience records, and parallel gradient optimization conceptually distinct, while allowing them to cooperate through the unified runtime.
+9. Keep the model a language model. Reasoning mechanisms extend how it processes and solves tasks; they do not replace language input/output.
+10. No full training, Kaggle smoke run, or PR merge is authorized by this design document.
+
+## 3. Unified system architecture
+
+### A. Neural core
+
+The NCFN remains the shared learned sequence model. Existing components include byte representations, multi-scale causal fields, prefix associative memory, inhibitory pathway, gated updates, normalization, readout, and the v0.14 unified constraint field.
+
+New neural mechanisms must be integrated as optional, measurable subsystems with:
+- explicit tensor shapes and causal guarantees;
+- documented parameter and compute costs;
+- isolated unit tests;
+- ablation support;
+- checkpoint compatibility or an explicit migration;
+- evidence that gradients reach intended parameters.
+
+### B. NAPS — Neural Activation Pathway Search
+
+**Research hypothesis:** a network may solve some unfamiliar structured problems more effectively by iteratively evolving and exploring internal activation states, rather than relying only on a single feed-forward pass or retrieved answer.
+
+NAPS is not a mechanism for literally inspecting source code, reading its own weights as text, or magically extracting answers from arbitrary hidden neurons. It operates on neural activation states and learned transformations.
+
+#### Proposed computation
+
+Let the neural core produce an initial latent state:
+
+`h_0 = E_\theta(x)`
+
+A recurrent transition reuses learned parameters to evolve that state:
+
+`h_{t+1} = F_\theta(h_t, c, q_t)`
+
+where:
+- `h_t` is the current latent activation state;
+- `c` is the encoded input/context;
+- `q_t` is an optional branch-specific state or constraint summary;
+- `F_\theta` is a shared learned transition, not a newly copied network at every iteration.
+
+A pathway is a sequence of latent states `(h_0, h_1, ..., h_T)`. Pathway exploration may maintain multiple candidate trajectories from a shared initial representation. Branches may be forked, compared, merged, or pruned by an explicit mechanism.
+
+This is recurrent computation and latent-state search. It is not automatically equivalent to biological neural activity or human cognition.
+
+#### Proposed NAPS components
+
+1. **Activation-state interface:** capture selected internal states without exposing or copying the full parameter set.
+2. **Shared recurrent transition:** evolve latent states using reused weights and bounded iteration.
+3. **Branch manager:** maintain a small configurable set of alternative trajectories; avoid unbounded tree expansion.
+4. **Pathway comparison:** compare states using learned compatibility signals and, where available, explicit task constraints.
+5. **Constraint feedback:** allow the current task's constraints to influence subsequent latent transitions.
+6. **State deduplication:** detect equivalent or near-equivalent states where a valid representation permits it.
+7. **Convergence and termination:** stop on a justified condition or compute budget. Stability alone is not proof of correctness.
+8. **Readout:** decode a candidate answer from a selected state, then validate it independently when a verifier is available.
+
+Do not assume sparse activation is automatically faster. Treat sparsity as an optional optimization to benchmark against dense execution. Likewise, do not assume that higher activation magnitude means a better pathway.
+
+#### Critical limitation
+
+Activation patterns from random weights do not inherently encode useful puzzle-solving knowledge. NAPS needs learned representations, suitable transition dynamics, and a way to evaluate candidate states. Negative-only training may or may not provide enough information to develop those properties. This is a central experimental question, not a settled conclusion.
+
+### C. Reasoning and task runtime
+
+The runtime is part of the planned NOL system, not an afterthought. It should provide:
+- NAPS invocation and state management;
+- structured problem context and constraints;
+- optional parallel exploration workers;
+- experience-memory retrieval with provenance;
+- optional tool adapters for external verification;
+- a consistent interface to the neural core.
+
+There is no required adaptive-thinking mode or difficulty gate. The designed reasoning capability is available by default. Compute limits are safety and resource controls, not capability tiers.
+
+### D. Experience memory
+
+The v0.15 SQLite-WAL store is an initial external episodic-memory implementation. It is not learned neural memory and is not yet a complete runtime integration.
+
+Keep:
+- immutable records and provenance;
+- explicit unverified/candidate/verified/refuted states;
+- scope-aware retrieval;
+- distinction between a remembered answer and a reusable method;
+- validation before an experience is promoted to a reusable procedure.
+
+Memory retrieval must not silently become positive optimizer supervision in a strict-negative experiment.
+
+### E. Unified training and objective framework
+
+Implement one trainer and one model interface. Objectives should be composable through explicit, named configuration entries, with strict provenance for every signal.
+
+The framework must support:
+- **strict-negative profile:** only the existing negative-only objective contributes to parameter updates;
+- **research profiles:** may add explicitly declared structural, relational, consistency, or positive outcome signals;
+- per-term loss logging and gradient attribution where practical;
+- reproducible seeds, data splits, sampler state, and checkpoint/resume;
+- objective-level and subsystem-level ablations.
+
+A profile is an experiment configuration, not a different NOL architecture. Do not hide positive labels, answer targets, reward signals, or successful-outcome supervision inside data preparation, memory retrieval, or runtime scoring.
+
+The framework should not assume that all objectives can safely be summed. Each term needs a defined mathematical meaning, scale, gradient behavior, and ablation. Conflicting objectives must be measurable rather than silently blended.
+
+## 4. Training hypotheses to compare
+
+All experiments use the same framework and compatible architecture definitions wherever possible.
+
+| Experiment profile | Purpose | What it can establish |
+|---|---|---|
+| Strict negative-only | Preserve the original hypothesis | What the negative-only objective achieves under controlled conditions |
+| Negative-only + NAPS | Test recurrent pathway exploration with strict-negative weights | Whether NAPS improves task solving without adding positive optimizer signals |
+| Explicit structural signals | Test whether declared structural guidance improves representations | Whether those signals help, separately from negative-only learning |
+| Hybrid objective | Test whether limited positive/verified outcomes unlock additional capability | What the broader learning ecosystem can achieve, without attributing it solely to negative-only learning |
+
+These are configurations and experiment records in one framework. They are not NOL-C/NOL-H forks.
+
+## 5. Experimental program
+
+### Phase 0 — Design and audit
+- Freeze this plan and record assumptions.
+- Inspect existing NCFN, v0.14 constraint-field code, and v0.15 experience-memory code.
+- Identify integration points and conflicts before implementation.
+- Resolve or explicitly document known v0.14 test and implementation gaps.
+- Do not launch training.
+
+### Phase 1 — NAPS mathematical and software prototype
+- Specify exact state shapes, transition equations, branch semantics, and termination behavior.
+- Implement a small isolated recurrent-state prototype before integrating it into the full 100M model.
+- Test deterministic behavior, finite values, gradient flow, causal/context isolation, and checkpoint round trips.
+- Compare one trajectory against multiple trajectories at equal total compute.
+- Verify that branch comparison does not accidentally use the known answer.
+
+### Phase 2 — Controlled puzzle experiments
+- Generate procedural puzzles with known solutions and held-out structures.
+- Separate answer retrieval from method transfer and genuinely new deductions.
+- Test unseen symbol assignments and structural variations.
+- Compare feed-forward NCFN, recurrent single-path NAPS, and multi-path NAPS.
+- Measure accuracy, compute, memory, convergence, invalid-answer rate, and reproducibility.
+- Include adversarial cases where activation stability points to an incorrect answer.
+
+### Phase 3 — Unified training integration
+- Integrate NAPS behind the shared model/runtime interfaces.
+- Implement objective registry and per-signal provenance.
+- Verify strict-negative runs contain no positive optimizer targets or reward leakage.
+- Verify alternative profiles are explicitly labeled and independently reproducible.
+- Test checkpoint/resume across recurrent state and branch state.
+
+### Phase 4 — Full-system audit
+- Run the full software test suite and static checks.
+- Audit data rights, source provenance, split integrity, and negative-label validity.
+- Verify accelerator profile on Kaggle without treating synthetic profiling as research training.
+- Perform an authorized reviewed-data smoke test only after all gates pass.
+- Do not begin the 10,000-step target run until separately authorized.
+
+## 6. Required measurements and failure criteria
+
+NAPS should be considered useful only if it demonstrates improvement over a matched-compute baseline on held-out tasks. Required measurements:
+- exact solution correctness;
+- generalization to unseen puzzle structures;
+- performance at equal total compute;
+- number of recurrent steps and explored branches;
+- peak memory and wall-clock latency;
+- sensitivity to branch count and termination settings;
+- repeatability across seeds;
+- false convergence and confident incorrect solutions;
+- contribution of recurrent states to the final decoded answer.
+
+Ablations must include:
+- no recurrence;
+- recurrence with one path;
+- multiple paths;
+- no constraint feedback;
+- no branch comparison;
+- no experience retrieval;
+- strict-negative vs explicitly declared alternative objective profiles.
+
+If NAPS does not outperform a matched-compute baseline, simplify or reject the mechanism. Do not preserve it merely because it is novel.
+
+## 7. Known risks
+
+- Negative-only constraints underdetermine a unique correct answer in general.
+- A negative byte label may still be a valid continuation in context.
+- Recurrent dynamics can converge to unhelpful fixed points, oscillate, or amplify noise.
+- Multi-path exploration can multiply compute and memory costs.
+- A learned pathway score can reward internally consistent but incorrect states.
+- External memory can retrieve misleading experiences or leak answers from evaluation data.
+- Structural or positive auxiliary signals can change the scientific question; record them explicitly.
+- Symbolic closure utilities do not demonstrate that the neural network learned relational reasoning.
+- Human-brain analogies are inspiration, not evidence of biological equivalence.
+
+## 8. Feature freeze and change control
+
+The current architecture and capability direction is frozen for the next implementation phase. Do not add unrelated feature families while implementing this plan. A newly discovered issue may justify a correction; a genuinely important new idea must first be documented with its motivation, expected benefit, cost, and experiment before being added.
+
+The next work is implementation, integration, testing, and audit—not another round of feature brainstorming.
+
+## 9. Current repository work and boundaries
+
+The v0.13 provenance, v0.14 unified constraint architecture, v0.15 experience-memory work, and Kaggle automation remain separate draft research PRs until reviewed. This plan is a new draft research increment. No PR is merged by this plan.
+
+No accelerator run, reviewed-data smoke test, full training run, or merge is authorized by this document.
