@@ -9,7 +9,7 @@ from training.procedural import ProceduralNegativeDataset, evaluate_procedural, 
 
 def test_procedural_dataset_loads_sparse_multi_negative_batches(tmp_path):
     manifest = write_dataset(tmp_path, seed=18, per_rule=2)
-    for split in ("train", "validation", "test"):
+    for split in ("train", "validation", "test", "held_out_test"):
         assert manifest["splits"][split]["samples"] == manifest["splits"][split]["tasks"]
     dataset = ProceduralNegativeDataset(tmp_path, "train")
     tokens, ids, mask = dataset[0]
@@ -66,7 +66,14 @@ training:
     assert report["steps"] == 2
     assert report["test"]["explicit_negative_class_count"] > 0
     assert (tmp_path / "run" / "checkpoint_final.pt").exists()
-    assert json.loads((tmp_path / "run" / "test_report.json").read_text())["evaluation_only"] is True
+    test_report = json.loads((tmp_path / "run" / "test_report.json").read_text())
+    assert test_report["evaluation_only"] is True
+    assert set(test_report["metrics"]) == {
+        "train", "validation", "test_in_distribution", "test_held_out_rules"
+    }
+    assert set(test_report["starting_metrics"]) == set(test_report["metrics"])
+    assert test_report["training_history"]
+    assert "top1_legal_rate" in test_report["metrics"]["test_in_distribution"]
 
     # Resume from the first optimizer checkpoint and require exact equality
     # with the uninterrupted two-step run.
@@ -100,6 +107,9 @@ def test_procedural_evaluation_reports_set_mass_not_individual_class_probability
     metrics = evaluate_procedural(model, dataset, 2, torch.device("cpu"))
     assert model.training is True
     assert metrics["mean_forbidden_set_mass"] > 0.0
+    assert 0.0 <= metrics["top1_legal_rate"] <= 1.0
+    assert metrics["mean_legal_class_count"] > 0
+    assert metrics["mean_negative_set_loss"] > 0.0
     assert metrics["explicit_negative_class_count"] > metrics["negative_positions"]
     assert metrics["mean_out_of_alphabet_mass"] > 0.0
     assert metrics["mean_illegal_in_alphabet_mass"] > 0.0
@@ -222,3 +232,38 @@ def test_procedural_dataset_rejects_incomplete_forbidden_complement(tmp_path):
     )
     with pytest.raises(ValueError, match="forbidden set is incomplete"):
         ProceduralNegativeDataset(tmp_path, "train")
+
+
+def test_negative_set_loss_gradient_moves_probability_away_from_forbidden_classes():
+    from objectives.set_mass import sparse_negative_set_mass_loss
+
+    logits = torch.zeros((1, 1, 4), requires_grad=True)
+    ids = torch.tensor([[[0, 1, 2]]], dtype=torch.long)
+    mask = torch.ones_like(ids, dtype=torch.bool)
+    before = logits.detach().softmax(-1)[0, 0, :3].sum()
+    stats = sparse_negative_set_mass_loss(logits, ids, mask, mass_budget=0.1)
+    stats.loss.backward()
+    assert torch.all(logits.grad[0, 0, :3] > 0)
+    assert logits.grad[0, 0, 3] < 0
+    with torch.no_grad():
+        updated = logits - 0.5 * logits.grad
+    after = updated.softmax(-1)[0, 0, :3].sum()
+    assert after < before
+
+
+def test_seen_rule_splits_have_disjoint_contexts_and_heldout_rules_are_separate(tmp_path):
+    write_dataset(tmp_path, seed=31, per_rule=4)
+    contexts = {}
+    signatures = {}
+    for split in ("train", "validation", "test", "held_out_test"):
+        records = [
+            json.loads(line)
+            for line in (tmp_path / f"constraints_{split}.jsonl").read_text().splitlines()
+        ]
+        contexts[split] = {record["context"] for record in records}
+        signatures[split] = {record["rule_sha256"] for record in records}
+    assert contexts["train"].isdisjoint(contexts["validation"])
+    assert contexts["train"].isdisjoint(contexts["test"])
+    assert contexts["validation"].isdisjoint(contexts["test"])
+    assert signatures["train"] == signatures["validation"] == signatures["test"]
+    assert signatures["train"].isdisjoint(signatures["held_out_test"])
