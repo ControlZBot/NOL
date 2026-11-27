@@ -133,24 +133,41 @@ jobs:
         run: |
           set -euo pipefail
           DATASET_ID="${KAGGLE_USERNAME,,}/nol-100-source"
-          if kaggle datasets status "$DATASET_ID" >/dev/null 2>&1; then
+          PREVIOUS_VERSION=0
+          if kaggle datasets status "$DATASET_ID" --format json > dataset-status-before.json 2>/dev/null; then
+            PREVIOUS_VERSION="$(python -c 'import json; print(int(json.load(open("dataset-status-before.json")).get("current_version_number", 0)))')"
             kaggle datasets version -p kaggle-source -m "NOL source bundle from ${SOURCE_SHA}" -q -t -r skip
           else
             kaggle datasets create -p kaggle-source -q -t -r skip
           fi
+          EXPECTED_VERSION=$((PREVIOUS_VERSION + 1))
+          echo "Waiting for Kaggle source dataset version $EXPECTED_VERSION (previous: $PREVIOUS_VERSION)."
 
-          # Kaggle dataset create/version is asynchronous. Do not push a kernel
-          # while the previous dataset version is still the mounted version.
+          # Kaggle status can still report the previous version as ready while
+          # a newly-created version is processing. Require the version number
+          # to advance as well as the ready state before attaching the dataset.
           MAX_POLLS=60
           READY=false
           for attempt in $(seq 1 "$MAX_POLLS"); do
             STATUS="$(kaggle datasets status "$DATASET_ID" --format json 2>&1 || true)"
             echo "Kaggle source dataset status $attempt/$MAX_POLLS: $STATUS"
-            STATUS_LOWER="$(printf '%s' "$STATUS" | tr '[:upper:]' '[:lower:]')"
-            if printf '%s' "$STATUS_LOWER" | grep -Eq '(^|[^a-z])ready([^a-z]|$)'; then
+            if python - "$STATUS" "$EXPECTED_VERSION" <<'PY'
+          import json, sys
+          try:
+              payload = json.loads(sys.argv[1])
+              expected = int(sys.argv[2])
+              current = int(payload.get("current_version_number", 0))
+              ready = payload.get("status") == "ready" and current >= expected
+              print(f"Observed version {current}; expected at least {expected}; ready={ready}")
+              raise SystemExit(0 if ready else 1)
+          except (ValueError, TypeError, json.JSONDecodeError):
+              raise SystemExit(1)
+          PY
+            then
               READY=true
               break
             fi
+            STATUS_LOWER="$(printf '%s' "$STATUS" | tr '[:upper:]' '[:lower:]')"
             if printf '%s' "$STATUS_LOWER" | grep -Eq 'processing_error|(^|[^a-z])error([^a-z]|$)'; then
               echo "Kaggle source dataset version entered an error state."
               exit 1
@@ -158,7 +175,7 @@ jobs:
             sleep 10
           done
           if [[ "$READY" != "true" ]]; then
-            echo "Timed out waiting for the new Kaggle source dataset version to become ready."
+            echo "Timed out waiting for Kaggle source dataset version $EXPECTED_VERSION to become ready."
             exit 1
           fi
           echo "Verified Kaggle source dataset is ready before kernel submission."
