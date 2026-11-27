@@ -1,0 +1,67 @@
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from training.experience_memory import Experience, ExperienceMemory, stable_record_id
+
+
+def test_experience_memory_is_idempotent_and_retrievable(tmp_path):
+    memory = ExperienceMemory(tmp_path / "memory.sqlite3")
+    item = Experience(
+        record_id="r1", task_key="ordering:A:B", content="A precedes B",
+        status="candidate", provenance="synthetic-test", confidence=0.7,
+        embedding=(1.0, 0.0), tags=("ordering",),
+    )
+    assert memory.add(item)
+    assert not memory.add(item)
+    results = memory.retrieve("ordering:A:B", embedding=(1.0, 0.0))
+    assert len(results) == 1
+    assert results[0].experience.content == "A precedes B"
+    assert results[0].similarity == 1.0
+    assert memory.count() == 1
+
+
+def test_memory_does_not_mix_scopes_or_claim_unverified_records(tmp_path):
+    memory = ExperienceMemory(tmp_path / "memory.sqlite3")
+    memory.add(Experience(
+        record_id="u", task_key="puzzle:1", content="unverified result",
+        status="unverified", scope="puzzles",
+    ))
+    assert memory.retrieve("puzzle:1", scope="other") == []
+    assert memory.retrieve(
+        "puzzle:1", scope="puzzles", include_unverified=False
+    ) == []
+
+
+def test_memory_supports_concurrent_idempotent_writes(tmp_path):
+    memory = ExperienceMemory(tmp_path / "memory.sqlite3")
+    item = Experience(
+        record_id="shared", task_key="same", content="shared discovery",
+        status="candidate", scope="parallel",
+    )
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _: memory.add(item), range(32)))
+    assert sum(results) == 1
+    assert memory.count() == 1
+
+
+def test_embedding_dimensions_must_match_for_similarity(tmp_path):
+    memory = ExperienceMemory(tmp_path / "memory.sqlite3")
+    memory.add(Experience(
+        record_id="x", task_key="x", content="x", embedding=(1.0, 0.0)
+    ))
+    assert memory.retrieve("other", embedding=(1.0, 0.0, 0.0)) == []
+
+
+def test_stable_record_id_is_deterministic():
+    assert stable_record_id("k", "c", "p") == stable_record_id("k", "c", "p")
+    assert stable_record_id("k", "c", "p") != stable_record_id("k", "different", "p")
+
+
+def test_invalid_memory_records_are_rejected(tmp_path):
+    memory = ExperienceMemory(tmp_path / "memory.sqlite3")
+    with pytest.raises(ValueError):
+        memory.add(Experience(
+            record_id="bad", task_key="k", content="c",
+            status="verified", confidence=1.5,
+        ))
