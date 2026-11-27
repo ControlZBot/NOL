@@ -140,6 +140,30 @@ def test_procedural_dataset_rejects_a_label_that_violates_its_rule(tmp_path):
 
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("state_count", 12.5),
+        ("step_sizes", [1.5, 3]),
+        ("require_even_source_for_step", 1.5),
+        ("source_state", 0.5),
+    ],
+)
+def test_procedural_dataset_rejects_fractional_rule_metadata(tmp_path, field, value):
+    write_dataset(tmp_path, seed=26, per_rule=2)
+    metadata_path = tmp_path / "constraints_train.jsonl"
+    metadata = [json.loads(line) for line in metadata_path.read_text().splitlines()]
+    if field == "source_state":
+        metadata[0][field] = value
+    else:
+        metadata[0]["rules"][field] = value
+    metadata_path.write_text(
+        "\\n".join(json.dumps(item, sort_keys=True) for item in metadata) + "\\n"
+    )
+    with pytest.raises(ValueError):
+        ProceduralNegativeDataset(tmp_path, "train")
+
+
 def test_procedural_dataset_rejects_out_of_range_source_state(tmp_path):
     write_dataset(tmp_path, seed=23, per_rule=2)
     metadata_path = tmp_path / "constraints_train.jsonl"
