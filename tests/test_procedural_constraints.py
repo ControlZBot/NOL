@@ -31,6 +31,19 @@ def test_seen_rule_splits_and_held_out_rule_combinations_are_separated():
     assert signatures["held_out_test"]
 
 
+def test_heldout_pairs_recombine_only_step_values_seen_during_training():
+    tasks = generate_tasks(seed=24, per_rule=2)
+    train_rules = {task.rules for task in tasks["train"]}
+    heldout_rules = {task.rules for task in tasks["held_out_test"]}
+    train_steps = {step for rule in train_rules for step in rule.step_sizes}
+    heldout_steps = {step for rule in heldout_rules for step in rule.step_sizes}
+    assert len(train_rules) == 6
+    assert len(heldout_rules) == 6
+    assert train_rules.isdisjoint(heldout_rules)
+    assert train_steps == heldout_steps == {1, 2, 3, 4, 5, 6}
+    assert all(rule.require_even_source_for_step is None for rule in train_rules | heldout_rules)
+
+
 def test_generator_separates_optimizer_negatives_from_evaluator_answers(tmp_path):
     summary = write_dataset(tmp_path, seed=4, per_rule=2)
     assert summary["splits"]["train"]["tasks"] > 0
