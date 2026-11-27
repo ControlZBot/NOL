@@ -146,7 +146,21 @@ def main():
         print("note: forcing num_workers=0 for exact mid-epoch sampler recovery")
     curriculum_cfg = training_cfg.get("constraint_curriculum", {})
     if curriculum_cfg.get("enabled", False):
-        difficulty = np.asarray(train_dataset.masks.sum(axis=1), dtype=np.int64).tolist()
+        # Rank samples by the average rarity of their explicitly marked negative
+        # byte IDs. This remains informative under first_divergence, where each
+        # sample generally has exactly one marked position.
+        masks_array = np.asarray(train_dataset.masks, dtype=np.bool_)
+        tokens_array = np.asarray(train_dataset.tokens, dtype=np.int64)
+        row_indices, position_indices = np.nonzero(masks_array)
+        marked_ids = tokens_array[row_indices, position_indices]
+        if marked_ids.size and bool(((marked_ids < 0) | (marked_ids >= model_config.output_vocab_size)).any()):
+            raise ValueError("curriculum found a marked target outside the byte output vocabulary")
+        counts = np.bincount(marked_ids, minlength=model_config.output_vocab_size)
+        frequencies = (counts[marked_ids] + 1.0) / (marked_ids.size + model_config.output_vocab_size)
+        rarity = -np.log(frequencies)
+        row_scores = np.bincount(row_indices, weights=rarity, minlength=len(train_dataset))
+        row_counts = np.bincount(row_indices, minlength=len(train_dataset))
+        difficulty = np.divide(row_scores, np.maximum(row_counts, 1)).tolist()
         sampler = ConstraintCurriculumSampler(
             train_dataset, difficulty, generator=loader_generator,
             initial_fraction=curriculum_cfg.get("initial_fraction", 0.25),
