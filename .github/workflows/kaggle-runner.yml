@@ -12,6 +12,7 @@ on:
           - auto
           - profile
           - smoke
+          - procedural
           - train
           - collect
       research_dataset_id:
@@ -118,7 +119,9 @@ jobs:
           set -euo pipefail
           MODE="$REQUESTED_MODE"
           if [[ "$MODE" == "auto" ]]; then
-            if [[ -n "$RESEARCH_DATASET_ID" ]]; then MODE="smoke"; else MODE="profile"; fi
+            if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then MODE="procedural"
+            elif [[ -n "$RESEARCH_DATASET_ID" ]]; then MODE="smoke"
+            else MODE="profile"; fi
           fi
           case "$MODE" in
             profile)
@@ -127,6 +130,9 @@ jobs:
               ;;
             smoke)
               [[ -n "$RESEARCH_DATASET_ID" ]] || { echo "Smoke mode requires research_dataset_id."; exit 1; }
+              KAGGLE_TIMEOUT=3600
+              ;;
+            procedural)
               KAGGLE_TIMEOUT=3600
               ;;
             train)
