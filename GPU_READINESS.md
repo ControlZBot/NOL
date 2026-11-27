@@ -39,7 +39,7 @@ The current 103,659,376-parameter configuration completed a disposable Kaggle GP
 | Input positions per second | 3,582.9 |
 | Losses / gradient norms | finite; all measured steps had nonzero gradients |
 
-The profile used synthetic byte inputs and negative masks, performed disposable updates, and saved no model checkpoint. It did not exercise the real corpus loader, curriculum scoring, adaptive negative-pressure path, gradient-geometry tracker, validation, checkpoint serialization, or final test evaluation. The result establishes that the target model and configured microbatch/accumulation schedule fit on one T4 with substantial observed memory headroom; it does not establish end-to-end training speed or learning capability.
+The complete machine-readable report is preserved at [research/profiles/t4-target-2026-11-27.json](profiles/t4-target-2026-11-27.json). The profile used synthetic byte inputs and negative masks, performed disposable updates, and saved no model checkpoint. It did not exercise the real corpus loader, curriculum scoring, adaptive negative-pressure path, gradient-geometry tracker, validation, checkpoint serialization, or final test evaluation. The result establishes that the target model and configured microbatch/accumulation schedule fit on one T4 with substantial observed memory headroom; it does not establish end-to-end training speed or learning capability.
 
 At the measured 2.2864 seconds per optimizer step, 10,000 steps imply approximately 6.35 hours of optimizer compute alone. Treat this as a lower bound. The actual run must measure all omitted costs and may need to resume from a checkpoint if it approaches the notebook session limit.
 
