@@ -61,12 +61,17 @@ class ProceduralNegativeDataset(Dataset):
         self.legal_class_ids = []
         self.state_alphabet_ids = []
         self.rule_signatures = set()
+        self.context_hashes = set()
         if len(records) != len(self.tokens):
             raise ValueError(f"procedural metadata row count mismatch in {split}")
         for index, record in enumerate(records):
             context = str(record.get("context", "")).encode("utf-8")
             if context != self.tokens[index, 1:].astype(np.uint8).tobytes():
                 raise ValueError(f"procedural context/token mismatch in {split} row {index}")
+            context_digest = hashlib.sha256(context).hexdigest()
+            if context_digest in self.context_hashes:
+                raise ValueError(f"duplicate procedural context in {split} row {index}")
+            self.context_hashes.add(context_digest)
             if record.get("split") != split:
                 raise ValueError(f"procedural split metadata mismatch in {split} row {index}")
             if bool(self.mask[index, :-1].any()):
@@ -277,6 +282,11 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
             raise ValueError(f"{split} must reuse training rule signatures for in-distribution evaluation")
     if train_data.rule_signatures & held_out_test.rule_signatures:
         raise ValueError("held_out_test must contain only unseen rule signatures")
+    split_names = tuple(datasets)
+    for left_index, left in enumerate(split_names):
+        for right in split_names[left_index + 1:]:
+            if datasets[left].context_hashes & datasets[right].context_hashes:
+                raise ValueError(f"procedural context leakage between {left} and {right}")
     sequence_length = int(train_data.tokens.shape[1])
     if model_config.max_seq_len != sequence_length:
         raise ValueError(f"model max_seq_len={model_config.max_seq_len} but data length={sequence_length}")
