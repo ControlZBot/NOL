@@ -25,6 +25,7 @@ on:
   push:
     branches:
       - automation/kaggle-profile-runner
+      - research/negative-provenance-v0.13
     paths:
       - ".github/workflows/kaggle-runner.yml"
       - "notebooks/kaggle_train.ipynb"
@@ -178,7 +179,6 @@ jobs:
               "is_private": "true",
               "enable_gpu": "true",
               "enable_internet": "true",
-              "machine_shape": "",
               "dataset_sources": datasets,
               "competition_sources": [],
               "kernel_sources": [],
@@ -200,13 +200,14 @@ jobs:
         run: |
           set -euo pipefail
           KERNEL_ID="${KAGGLE_USERNAME,,}/nol-100-runner"
-          for attempt in $(seq 1 120); do
+          MAX_POLLS=$((KAGGLE_TIMEOUT / 60 + 15))
+          for attempt in $(seq 1 "$MAX_POLLS"); do
             STATUS="$(kaggle kernels status "$KERNEL_ID" 2>&1 || true)"
             echo "Kaggle status check $attempt: $STATUS"
             if echo "$STATUS" | grep -Eiq 'complete'; then
               exit 0
             fi
-            if echo "$STATUS" | grep -Eiq 'error|failed|cancelled'; then
+            if echo "$STATUS" | grep -Eiq 'error|failed|cancel'; then
               echo "Kaggle run ended unsuccessfully."
               exit 1
             fi
