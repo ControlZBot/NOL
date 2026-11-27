@@ -8,7 +8,9 @@ from training.procedural import ProceduralNegativeDataset, evaluate_procedural, 
 
 
 def test_procedural_dataset_loads_sparse_multi_negative_batches(tmp_path):
-    write_dataset(tmp_path, seed=18, per_rule=2)
+    manifest = write_dataset(tmp_path, seed=18, per_rule=2)
+    for split in ("train", "validation", "test"):
+        assert manifest["splits"][split]["samples"] == manifest["splits"][split]["tasks"]
     dataset = ProceduralNegativeDataset(tmp_path, "train")
     tokens, ids, mask = dataset[0]
     assert tokens.ndim == 1
