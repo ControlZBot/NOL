@@ -85,7 +85,10 @@ def test_kaggle_runner_waits_for_and_verifies_exact_source_bundle():
     assert "kaggle datasets status \"$DATASET_ID\" --format json" in workflow_text
     assert "Verified Kaggle source dataset is ready before kernel submission." in workflow_text
     assert "BUILD_INFO.json" in workflow_text
-    assert "GITHUB_SHA" in workflow_text
+    assert "SOURCE_SHA=\"$(git rev-parse HEAD)\"" in workflow_text
+    assert '"github_sha": os.environ["SOURCE_SHA"]' in workflow_text
+    assert '"branch": os.environ["SOURCE_BRANCH"]' in workflow_text
+    assert "GITHUB_SHA" not in workflow_text
 
     notebook = json.loads((ROOT / "notebooks" / "kaggle_train.ipynb").read_text(encoding="utf-8"))
     code = "\\n".join(
