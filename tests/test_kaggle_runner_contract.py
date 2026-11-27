@@ -76,6 +76,24 @@ def test_long_training_submission_is_detached_and_collect_mode_is_guarded():
 
 
 
+
+def test_procedural_fallback_and_cpu_smoke_use_log_odds_objective():
+    notebook = json.loads((ROOT / "notebooks" / "kaggle_train.ipynb").read_text(encoding="utf-8"))
+    code = "\\n".join(
+        "".join(cell.get("source", []))
+        for cell in notebook["cells"]
+        if cell.get("cell_type") == "code"
+    )
+    fallback_start = code.index("if RUN_MODE == 'procedural':")
+    fallback_end = code.index("elif RUN_MODE == 'smoke':", fallback_start)
+    assert "name: negative_set_log_odds" in code[fallback_start:fallback_end]
+
+    smoke = (ROOT / "tools" / "smoke_procedural_constraints.py").read_text(encoding="utf-8")
+    assert "sparse_negative_set_log_odds_loss" in smoke
+    assert "sparse_negative_set_mass_loss" not in smoke
+    assert '"objective": "negative_set_log_odds"' in smoke
+
+
 def test_kaggle_runner_waits_for_and_verifies_exact_source_bundle():
     workflow_text = (ROOT / ".github" / "workflows" / "kaggle-runner.yml").read_text(encoding="utf-8")
     workflow = yaml.safe_load(workflow_text)
