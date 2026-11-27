@@ -94,3 +94,13 @@ def test_weighted_negative_margin_remains_negative_only():
     loss.backward()
     assert torch.count_nonzero(logits.grad[0, 1]).item() == 0
     assert torch.isfinite(logits.grad).all()
+
+
+def test_adaptive_pressure_prioritizes_higher_probability_negative():
+    from objectives.negative import adaptive_negative_pressure_weights
+    logits = torch.tensor([[[4.0, 0.0, 0.0], [0.0, 4.0, 0.0]]])
+    targets = torch.tensor([[0, 1]])
+    mask = torch.tensor([[True, True]])
+    weights = adaptive_negative_pressure_weights(logits, targets, mask)
+    assert weights[0, 0] > weights[0, 1]
+    assert torch.allclose(weights[mask].mean(), torch.tensor(1.0), atol=1e-6)
