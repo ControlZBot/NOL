@@ -75,14 +75,14 @@ This is recurrent computation and latent-state search. It is not automatically e
 
 #### Proposed NAPS components
 
-1. **Activation-state interface:** capture selected internal states without exposing or copying the full parameter set.
-2. **Shared recurrent transition:** evolve latent states using reused weights and bounded iteration.
-3. **Branch manager:** maintain a small configurable set of alternative trajectories; avoid unbounded tree expansion.
-4. **Pathway comparison:** compare states using learned compatibility signals and, where available, explicit task constraints.
-5. **Constraint feedback:** allow the current task's constraints to influence subsequent latent transitions.
-6. **State deduplication:** detect equivalent or near-equivalent states where a valid representation permits it.
-7. **Convergence and termination:** stop on a justified condition or compute budget. Stability alone is not proof of correctness.
-8. **Readout:** decode a candidate answer from a selected state, then validate it independently when a verifier is available.
+1. **Activation-state interface:** `NOLFieldNetwork.forward_activation_trace()` exposes the embedding state and each actual NCFN layer output as a causal activation stack. This is an explicit inspection boundary; NAPS does not read model weights as text.
+2. **Shared recurrent transition:** `NOLFieldNetwork.make_naps(layer_index, ...)` binds NAPS to the exact selected `ConstraintFieldLayer` object. Each branch reuses that layer's existing weights; it does not create a duplicate transition network. The owning NCFN remains responsible for optimizer and checkpoint ownership.
+3. **Branch manager:** maintain a small configurable set of alternative trajectories; avoid unbounded tree expansion. Current prototype uses fixed branch count and bounded steps.
+4. **Pathway inspection:** record activation mean/RMS/max-absolute and step-to-step changes as descriptive diagnostics only. These statistics are not correctness scores.
+5. **Activation interventions:** `inspect_feature_intervention()` can suppress selected latent channels at a chosen layer and measure downstream feature/logit changes. This estimates causal contribution under that intervention, but channel meaning may be distributed and context-dependent.
+6. **Constraint feedback and pathway comparison:** remain gated future implementation; only explicit task constraints or independently verified signals may rank/reject candidates.
+7. **State deduplication and convergence:** remain future work; stability alone is not proof of correctness.
+8. **Readout:** decode a candidate from a selected state and validate independently when a verifier is available.
 
 Do not assume sparse activation is automatically faster. Treat sparsity as an optional optimization to benchmark against dense execution. Likewise, do not assume that higher activation magnitude means a better pathway.
 
