@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - develop
-    paths:
-      - "source-archives/NOL-100-v0.11-source.tar.bz2"
 
 permissions:
   contents: write
