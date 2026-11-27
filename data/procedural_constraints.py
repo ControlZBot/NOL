@@ -104,18 +104,18 @@ def _rule_splits() -> dict[str, list[TransitionRules]]:
     # generated examples. A separate held_out_test split measures rule
     # composition generalization without conflating it with basic learning.
     seen_rules = [
-        TransitionRules(12, (1, 3)),
-        TransitionRules(12, (2, 5)),
-        TransitionRules(12, (1, 4), 1),
+        TransitionRules(16, (1, 3)),
+        TransitionRules(16, (2, 5)),
+        TransitionRules(16, (1, 4)),
     ]
     return {
         "train": seen_rules,
         "validation": seen_rules,
         "test": seen_rules,
         "held_out_test": [
-            TransitionRules(12, (1, 5), 1),
-            TransitionRules(12, (2, 3), 2),
-            TransitionRules(12, (3, 5)),
+            TransitionRules(16, (1, 5), 1),
+            TransitionRules(16, (2, 3), 2),
+            TransitionRules(16, (3, 5)),
         ],
     }
 
