@@ -72,7 +72,10 @@ def test_procedural_evaluation_reports_set_mass_not_individual_class_probability
     class UniformModel(torch.nn.Module):
         def forward(self, tokens):
             return torch.zeros((*tokens.shape, 256), device=tokens.device)
-    metrics = evaluate_procedural(UniformModel(), dataset, 2, torch.device("cpu"))
+    model = UniformModel()
+    model.train()
+    metrics = evaluate_procedural(model, dataset, 2, torch.device("cpu"))
+    assert model.training is True
     assert metrics["mean_forbidden_set_mass"] > 0.0
     assert metrics["explicit_negative_class_count"] > metrics["negative_positions"]
     assert metrics["mean_non_state_alphabet_mass"] > 0.0
