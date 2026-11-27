@@ -30,7 +30,7 @@ def test_log_odds_gradient_does_not_vanish_when_forbidden_class_dominates():
 def test_log_odds_has_same_mass_budget_boundary():
     mask = torch.tensor([[[True, True, False, False]]])
     # Negative mass is 0.005, below the 0.01 budget.
-    logits = torch.tensor([[[0.0, 0.0, 2.994, 2.994]]])
+    logits = torch.tensor([[[0.0, 0.0, 5.3, 5.3]]])
     stats = negative_set_log_odds_loss(logits, mask, mass_budget=0.01)
     assert stats.negative_mass.item() < 0.01
     assert stats.loss.item() == pytest.approx(0.0)
