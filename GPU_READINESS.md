@@ -7,7 +7,7 @@ Kaggle CUDA GPU is the primary NOL target training route. The current trainer us
 ## GPU release gate
 
 1. Enable a Kaggle GPU and verify `torch.cuda.is_available()` and the actual device name.
-2. Run the exact 115,271,536-parameter target profile with two warmup steps followed by at least five measured optimizer steps, using the configured gradient accumulation.
+2. Run the exact 103,659,376-parameter target profile with two warmup steps followed by at least five measured optimizer steps, using the configured gradient accumulation.
 3. Require finite losses, finite nonzero gradients, matching config fingerprint, and measured memory headroom.
 4. Calculate the optimizer-compute lower bound from measured step time. Separately measure or budget validation, checkpoint serialization, data loading, startup, and session interruptions; the profile does not include those costs.
 5. Run a short real-corpus training/resume test before the full run.
