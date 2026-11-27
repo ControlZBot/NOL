@@ -166,6 +166,8 @@ def write_dataset(output_dir: str | Path, *, seed: int = 1337, per_rule: int = 1
                     "context": task.context,
                     "forbidden_next_byte_ids": list(forbidden),
                     "negative_label_rule": "complement_of_explicit_transition_rule",
+                    "rules": asdict(task.rules),
+                    "source_state": task.start,
                     "rule_sha256": hashlib.sha256(
                         json.dumps(asdict(task.rules), sort_keys=True).encode()
                     ).hexdigest(),
