@@ -74,7 +74,7 @@ class ExperienceMemory:
 
     def _connect(self):
         db = sqlite3.connect(self.path, timeout=self.timeout)
-        db.execute("PRAGMA busy_timeout = 30000")
+        db.execute(f"PRAGMA busy_timeout = {int(self.timeout * 1000)}")
         return db
 
     @contextmanager
