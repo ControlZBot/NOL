@@ -20,15 +20,15 @@ def test_generated_negative_labels_are_rule_proven(tmp_path):
             assert verify_path(task.rules, task.solution_path, task.goal)
 
 
-def test_rule_signatures_are_held_out_by_split():
+def test_seen_rule_splits_and_held_out_rule_combinations_are_separated():
     tasks = generate_tasks(seed=22, per_rule=2)
     signatures = {
         split: {json.dumps(task.rules.__dict__, sort_keys=True) for task in rows}
         for split, rows in tasks.items()
     }
-    assert signatures["train"].isdisjoint(signatures["validation"])
-    assert signatures["train"].isdisjoint(signatures["test"])
-    assert signatures["validation"].isdisjoint(signatures["test"])
+    assert signatures["train"] == signatures["validation"] == signatures["test"]
+    assert signatures["train"].isdisjoint(signatures["held_out_test"])
+    assert signatures["held_out_test"]
 
 
 def test_generator_separates_optimizer_negatives_from_evaluator_answers(tmp_path):
