@@ -98,3 +98,17 @@ def test_curriculum_rarity_rejects_dataset_without_negative_labels():
 
     with pytest.raises(ValueError, match="no marked negative"):
         compute_negative_rarity_difficulty(EmptyDataset(), 256, chunk_size=1)
+
+
+
+def test_dataloader_iterator_creation_does_not_consume_model_rng():
+    from torch.utils.data import DataLoader
+    from training.sampler import create_iterator_preserving_rng
+
+    torch.manual_seed(456)
+    loader = DataLoader([1, 2, 3], batch_size=1, num_workers=0)
+    before = torch.get_rng_state().clone()
+    iterator = create_iterator_preserving_rng(loader)
+    after = torch.get_rng_state()
+    assert torch.equal(before, after)
+    assert next(iterator).item() == 1
