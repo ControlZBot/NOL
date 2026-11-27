@@ -160,7 +160,9 @@ def main():
         rarity = -np.log(frequencies)
         row_scores = np.bincount(row_indices, weights=rarity, minlength=len(train_dataset))
         row_counts = np.bincount(row_indices, minlength=len(train_dataset))
-        difficulty = np.divide(row_scores, np.maximum(row_counts, 1)).tolist()
+        difficulty_values = np.divide(row_scores, np.maximum(row_counts, 1))
+        difficulty_values[row_counts == 0] = np.inf
+        difficulty = difficulty_values.tolist()
         sampler = ConstraintCurriculumSampler(
             train_dataset, difficulty, generator=loader_generator,
             initial_fraction=curriculum_cfg.get("initial_fraction", 0.25),
