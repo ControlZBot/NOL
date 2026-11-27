@@ -1,6 +1,6 @@
 # NOL Unified Ecosystem — Architecture and Research Plan
 
-**Status:** Design baseline; not yet implemented or experimentally validated  
+**Status:** Implementation in progress; isolated NAPS prototype added, not yet integrated or experimentally validated  
 **Target line:** v0.16 research  
 **Parent:** v0.15 parallel experience system  
 **Purpose:** Freeze the current direction, define one coherent framework, and provide the implementation plan before any further training.
@@ -16,7 +16,7 @@ The ecosystem has one shared:
 - checkpoint, evaluation, and reproducibility infrastructure;
 - inference runtime and reasoning interface.
 
-Research experiments may enable or disable objective terms, architectural subsystems, runtime mechanisms, or supervision channels through explicit configuration. These are **experiment profiles over one framework**, not separate products or incompatible model families.
+Research experiments may enable or disable architectural subsystems, runtime mechanisms, and explicitly negative-only objective variants through configuration. These are **experiment profiles over one framework**, not separate products or incompatible model families. The current learning boundary does not include positive supervision channels.
 
 The first model and the current NOL learning plan remain strictly negative-only. Positive targets, positive rewards, and hybrid objectives are out of scope. Future changes to this boundary require a separate explicit decision; they are not implicit experiment profiles.
 
@@ -153,6 +153,8 @@ These are configurations and experiment records in one framework. They are not N
 
 ### Phase 1 — NAPS mathematical and software prototype
 - Specify exact state shapes, transition equations, branch semantics, and termination behavior.
+- **Initial implementation added:** `architecture/naps.py` provides a bounded recurrent prototype with branch codes, one shared transition reused across steps, and a trajectory tensor. `tests/test_naps.py` covers shape, finite values, gradients, deterministic state-dict restoration, input validation, and causal position isolation.
+- This initial prototype deliberately has no learned pathway ranking, pruning, merging, convergence detector, answer readout, verifier, or training integration. It is not yet a complete search algorithm.
 - Implement a small isolated recurrent-state prototype before integrating it into the full 100M model.
 - Test deterministic behavior, finite values, gradient flow, causal/context isolation, and checkpoint round trips.
 - Compare one trajectory against multiple trajectories at equal total compute.
