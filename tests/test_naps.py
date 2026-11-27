@@ -55,3 +55,33 @@ def test_naps_state_dict_round_trip_is_deterministic():
     second.load_state_dict(first.state_dict())
     x = torch.randn(1, 5, 16)
     assert torch.equal(first(x), second(x))
+
+
+def test_naps_reuses_exact_ncf_layer_parameters():
+    from architecture.model import ModelConfig, NOLFieldNetwork
+
+    torch.manual_seed(31)
+    model = NOLFieldNetwork(ModelConfig(dim=16, n_layers=2, max_seq_len=16, local_kernels=(3, 5, 9)))
+    naps = model.make_naps(layer_index=0, steps=2, branches=3)
+    assert naps.uses_shared_transition
+    assert naps._shared_transition is model.layers[0]
+    state = torch.randn(2, 5, 16, requires_grad=True)
+    trajectory = naps(state)
+    assert trajectory.shape == (3, 2, 3, 5, 16)
+    trajectory[-1].square().mean().backward()
+    assert model.layers[0].field_projection.weight.grad is not None
+    assert torch.isfinite(model.layers[0].field_projection.weight.grad).all()
+
+
+def test_ncfn_exposes_real_activation_trace_and_feature_intervention():
+    from architecture.model import ModelConfig, NOLFieldNetwork
+
+    model = NOLFieldNetwork(ModelConfig(dim=16, n_layers=2, max_seq_len=16, local_kernels=(3, 5, 9)))
+    tokens = torch.tensor([[256, 1, 2, 3]])
+    trace = model.forward_activation_trace(tokens)
+    assert trace.shape == (3, 1, 4, 16)
+    result = model.inspect_feature_intervention(
+        tokens, layer_index=0, feature_indices=[0, 3], scale=0.0
+    )
+    assert result["feature_delta_rms"] >= 0.0
+    assert result["logit_delta_rms"] >= 0.0
