@@ -75,6 +75,13 @@ def test_procedural_evaluation_reports_set_mass_not_individual_class_probability
     metrics = evaluate_procedural(UniformModel(), dataset, 2, torch.device("cpu"))
     assert metrics["mean_forbidden_set_mass"] > 0.0
     assert metrics["explicit_negative_class_count"] > metrics["negative_positions"]
+    assert metrics["mean_non_state_alphabet_mass"] > 0.0
+    accounted_mass = (
+        metrics["mean_forbidden_set_mass"]
+        + metrics["mean_legal_state_mass"]
+        + metrics["mean_non_state_alphabet_mass"]
+    )
+    assert accounted_mass == pytest.approx(1.0, abs=1e-6)
 
 
 def test_sparse_dataset_rejects_misaligned_labels(tmp_path):
@@ -106,4 +113,17 @@ def test_procedural_dataset_rejects_a_label_that_violates_its_rule(tmp_path):
     )
     np.save(tmp_path / "negative_class_ids_train.npy", ids)
     with pytest.raises(ValueError, match="violates no rule"):
+        ProceduralNegativeDataset(tmp_path, "train")
+
+
+
+def test_procedural_dataset_rejects_out_of_range_source_state(tmp_path):
+    write_dataset(tmp_path, seed=23, per_rule=2)
+    metadata_path = tmp_path / "constraints_train.jsonl"
+    metadata = [json.loads(line) for line in metadata_path.read_text().splitlines()]
+    metadata[0]["source_state"] = 99
+    metadata_path.write_text(
+        "\n".join(json.dumps(item, sort_keys=True) for item in metadata) + "\n"
+    )
+    with pytest.raises(ValueError, match="source state outside"):
         ProceduralNegativeDataset(tmp_path, "train")
