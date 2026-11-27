@@ -181,8 +181,25 @@ def main():
         pass
 
     opt_cfg = config["optimizer"]
+    inhibitory_parameters = [
+        parameter for name, parameter in model.named_parameters()
+        if ".inhibitory." in name
+    ]
+    inhibitory_ids = {id(parameter) for parameter in inhibitory_parameters}
+    ordinary_parameters = [
+        parameter for parameter in model.parameters() if id(parameter) not in inhibitory_ids
+    ]
+    parameter_groups = [{"params": ordinary_parameters, "lr_multiplier": 1.0}]
+    inhibitory_lr_multiplier = float(opt_cfg.get("inhibitory_lr_multiplier", 1.0))
+    if inhibitory_parameters:
+        if inhibitory_lr_multiplier <= 0.0:
+            raise ValueError("inhibitory_lr_multiplier must be positive")
+        parameter_groups.append({
+            "params": inhibitory_parameters,
+            "lr_multiplier": inhibitory_lr_multiplier,
+        })
     optimizer = torch.optim.AdamW(
-        model.parameters(), lr=float(opt_cfg["lr"]),
+        parameter_groups, lr=float(opt_cfg["lr"]),
         betas=tuple(opt_cfg.get("betas", [0.9, 0.95])),
         eps=float(opt_cfg.get("eps", 1e-8)),
         weight_decay=float(opt_cfg.get("weight_decay", 0.0)),
@@ -267,7 +284,7 @@ def main():
             warmup_steps = max(0, int(training_cfg.get("warmup_steps", 0)))
             scheduled_lr = base_lr if warmup_steps == 0 else base_lr * min(1.0, (step + 1) / warmup_steps)
             for group in optimizer.param_groups:
-                group["lr"] = scheduled_lr
+                group["lr"] = scheduled_lr * float(group.get("lr_multiplier", 1.0))
 
             optimizer.zero_grad(set_to_none=True)
             losses, mean_probabilities, max_probabilities, active_fractions = [], [], [], []
