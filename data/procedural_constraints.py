@@ -112,9 +112,12 @@ def _rule_splits() -> dict[str, list[TransitionRules]]:
         "train": seen_rules,
         "validation": seen_rules,
         "test": seen_rules,
+        # Hold out new step-size combinations while keeping the same rule
+        # grammar. Introducing parity here would test an unseen operator that
+        # never appears in training, not composition of learned rule features.
         "held_out_test": [
-            TransitionRules(16, (1, 5), 1),
-            TransitionRules(16, (2, 3), 2),
+            TransitionRules(16, (1, 5)),
+            TransitionRules(16, (2, 3)),
             TransitionRules(16, (3, 5)),
         ],
     }
