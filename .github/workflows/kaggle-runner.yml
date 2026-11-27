@@ -198,17 +198,28 @@ jobs:
               notebook = json.load(f)
           mode = os.environ["SELECTED_MODE"]
           notebook_mode = "target" if mode == "train" else mode
+          found_mode = False
+          found_source_sha = False
           for cell in notebook["cells"]:
               if cell.get("cell_type") != "code":
                   continue
               source = cell.get("source", [])
               joined = "".join(source)
+              if "EXPECTED_SOURCE_SHA = 'LOCAL_SOURCE_SHA'" in joined:
+                  joined = joined.replace(
+                      "EXPECTED_SOURCE_SHA = 'LOCAL_SOURCE_SHA'",
+                      f"EXPECTED_SOURCE_SHA = '{os.environ['GITHUB_SHA']}'",
+                      1,
+                  )
+                  found_source_sha = True
               if "RUN_MODE = 'profile'" in joined:
                   joined = joined.replace("RUN_MODE = 'profile'", f"RUN_MODE = '{notebook_mode}'", 1)
-                  cell["source"] = joined.splitlines(keepends=True)
-                  break
-          else:
+                  found_mode = True
+              cell["source"] = joined.splitlines(keepends=True)
+          if not found_mode:
               raise RuntimeError("Could not locate RUN_MODE selector in Kaggle notebook.")
+          if not found_source_sha:
+              raise RuntimeError("Could not locate expected source SHA placeholder in Kaggle notebook.")
           with open(path, "w", encoding="utf-8") as f:
               json.dump(notebook, f, indent=1)
           username = os.environ["KAGGLE_USERNAME"].lower()
