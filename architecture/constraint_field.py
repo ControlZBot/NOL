@@ -18,8 +18,10 @@ def _causal_window_mean(x: torch.Tensor, window: int) -> torch.Tensor:
     if window < 1:
         raise ValueError("window must be >= 1")
     cumulative = torch.cumsum(x, dim=1)
-    zero = torch.zeros_like(cumulative[:, :1])
-    shifted = torch.cat((zero, cumulative[:, :-window]), dim=1) if window > 1 else zero.expand_as(cumulative)
+    prefix_len = min(window, x.shape[1])
+    zero_prefix = torch.zeros_like(cumulative[:, :prefix_len])
+    earlier = cumulative[:, :max(0, x.shape[1] - window)]
+    shifted = torch.cat((zero_prefix, earlier), dim=1)
     total = cumulative - shifted
     counts = torch.arange(1, x.shape[1] + 1, device=x.device).clamp_max(window)
     return total / counts.to(dtype=x.dtype).view(1, -1, 1)
