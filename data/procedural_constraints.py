@@ -174,8 +174,8 @@ def write_dataset(output_dir: str | Path, *, seed: int = 1337, per_rule: int = 1
         seq_len = len(rows[0].context.encode("utf-8"))
         max_negatives = max(len(row.forbidden_next_byte_ids) for row in rows)
         tokens = np.zeros((len(rows), seq_len + 1), dtype=np.uint16)
-        sparse_ids = np.zeros((len(rows), seq_len, max_negatives), dtype=np.uint16)
-        sparse_mask = np.zeros((len(rows), seq_len, max_negatives), dtype=np.bool_)
+        sparse_ids = np.zeros((len(rows), seq_len + 1, max_negatives), dtype=np.uint16)
+        sparse_mask = np.zeros((len(rows), seq_len + 1, max_negatives), dtype=np.bool_)
 
         with train_path.open("w", encoding="utf-8") as train_file, eval_path.open("w", encoding="utf-8") as eval_file:
             for index, task in enumerate(rows):
@@ -219,7 +219,8 @@ def write_dataset(output_dir: str | Path, *, seed: int = 1337, per_rule: int = 1
         summary["splits"][split] = {
             "tasks": len(rows),
             "samples": len(rows),
-            "sequence_length": seq_len,
+            "sequence_length": seq_len + 1,
+            "context_byte_length": seq_len,
             "max_negatives_per_position": max_negatives,
             "training_file": train_path.name,
             "evaluator_file": eval_path.name,
