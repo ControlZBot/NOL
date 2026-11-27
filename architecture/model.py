@@ -5,6 +5,7 @@ Transformer blocks. It combines multi-scale causal filters, prefix associative
 memory, an explicitly subtractive inhibitory stream, and gated field mixing.
 """
 from dataclasses import dataclass
+import math
 from typing import Tuple
 
 import torch
@@ -47,9 +48,9 @@ class ModelConfig:
             raise ValueError("local_kernels must be non-empty odd integers >=3")
         if tuple(sorted(set(self.local_kernels))) != self.local_kernels:
             raise ValueError("local_kernels must be strictly increasing")
-        if not torch.isfinite(torch.tensor(float(self.memory_eps))) or self.memory_eps <= 0:
+        if not math.isfinite(float(self.memory_eps)) or float(self.memory_eps) <= 0:
             raise ValueError("memory_eps must be finite and positive")
-        if not torch.isfinite(torch.tensor(float(self.dropout))) or not 0.0 <= self.dropout < 1.0:
+        if not math.isfinite(float(self.dropout)) or not 0.0 <= float(self.dropout) < 1.0:
             raise ValueError("dropout must be finite and in [0, 1)")
         if self.max_seq_len < 2:
             raise ValueError("max_seq_len must be >=2")
