@@ -19,18 +19,28 @@ class TransitionRules:
     require_even_source_for_step: int | None = None
 
     def __post_init__(self):
-        if not 2 <= int(self.state_count) <= len(SYMBOLS):
+        state_count = int(self.state_count)
+        if isinstance(self.state_count, bool) or state_count != self.state_count:
+            raise ValueError("state_count must be an integer")
+        if not 2 <= state_count <= len(SYMBOLS):
             raise ValueError(f"state_count must be between 2 and {len(SYMBOLS)}")
-        normalized_steps = tuple(int(value) for value in self.step_sizes)
+        raw_steps = tuple(self.step_sizes)
+        normalized_steps = tuple(int(value) for value in raw_steps)
+        if any(isinstance(value, bool) or normalized != value
+               for value, normalized in zip(raw_steps, normalized_steps)):
+            raise ValueError("step_sizes must contain integers")
         if not normalized_steps or len(normalized_steps) > 2 or any(
-            value < 1 or value >= int(self.state_count) for value in normalized_steps
+            value < 1 or value >= state_count for value in normalized_steps
         ):
             raise ValueError("step_sizes must contain one or two values inside the state range")
         if len(set(normalized_steps)) != len(normalized_steps):
             raise ValueError("step_sizes must not contain duplicates")
+        object.__setattr__(self, "state_count", state_count)
         object.__setattr__(self, "step_sizes", normalized_steps)
         if self.require_even_source_for_step is not None:
             required = int(self.require_even_source_for_step)
+            if isinstance(self.require_even_source_for_step, bool) or required != self.require_even_source_for_step:
+                raise ValueError("require_even_source_for_step must be an integer")
             if required not in normalized_steps:
                 raise ValueError("require_even_source_for_step must be one of step_sizes")
             object.__setattr__(self, "require_even_source_for_step", required)
