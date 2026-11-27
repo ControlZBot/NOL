@@ -27,10 +27,19 @@ def test_memory_does_not_mix_scopes_or_claim_unverified_records(tmp_path):
         record_id="u", task_key="puzzle:1", content="unverified result",
         status="unverified", scope="puzzles",
     ))
+    memory.add(Experience(
+        record_id="c", task_key="puzzle:1", content="candidate result",
+        status="candidate", scope="puzzles",
+    ))
+    memory.add(Experience(
+        record_id="v", task_key="puzzle:1", content="verified result",
+        status="verified", scope="puzzles",
+    ))
     assert memory.retrieve("puzzle:1", scope="other") == []
-    assert memory.retrieve(
+    verified = memory.retrieve(
         "puzzle:1", scope="puzzles", include_unverified=False
-    ) == []
+    )
+    assert [item.experience.status for item in verified] == ["verified"]
 
 
 def test_memory_supports_concurrent_idempotent_writes(tmp_path):
