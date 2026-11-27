@@ -144,3 +144,23 @@ def test_unified_constraint_field_can_be_disabled_for_ablation():
     logits.float().square().mean().backward()
     assert logits.shape == (1, 12, 256)
     assert model.architecture_report()["constraint_subsystems"] == []
+
+
+
+def test_model_config_rejects_invalid_multiscale_and_numeric_settings():
+    import pytest
+    with pytest.raises(ValueError, match="strictly increasing"):
+        ModelConfig(dim=32, n_layers=1, local_kernels=(9, 3))
+    with pytest.raises(ValueError, match="memory_eps"):
+        ModelConfig(dim=32, n_layers=1, memory_eps=0.0)
+    with pytest.raises(ValueError, match="dropout"):
+        ModelConfig(dim=32, n_layers=1, dropout=1.0)
+
+
+def test_constraint_field_rejects_invalid_group_and_window_settings():
+    import pytest
+    from architecture.constraint_field import UnifiedConstraintField
+    with pytest.raises(ValueError, match="groups"):
+        UnifiedConstraintField(dim=32, groups=0)
+    with pytest.raises(ValueError, match="strictly increasing"):
+        UnifiedConstraintField(dim=32, windows=(9, 3))
