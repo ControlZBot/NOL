@@ -134,6 +134,10 @@ def test_procedural_evaluation_reports_set_mass_not_individual_class_probability
     assert 0.0 <= metrics["top1_legal_rate"] <= 1.0
     assert metrics["mean_legal_class_count"] > 0
     assert metrics["mean_negative_set_loss"] > 0.0
+    assert len(metrics["per_rule"]) == len(dataset.rule_signatures)
+    assert all(item["samples"] == 2 for item in metrics["per_rule"].values())
+    assert all("top1_legal_rate" in item for item in metrics["per_rule"].values())
+    assert 0.0 <= metrics["top1_confidence_accuracy_gap"] <= 1.0
     assert metrics["explicit_negative_class_count"] > metrics["negative_positions"]
     assert metrics["mean_out_of_alphabet_mass"] > 0.0
     assert metrics["mean_illegal_in_alphabet_mass"] > 0.0
