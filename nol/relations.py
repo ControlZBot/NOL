@@ -47,6 +47,8 @@ def derive_constraint_closure(
       * precedes(A, B) and precedes(B, C) -> precedes(A, C)
       * with total_order=True and an explicit not_equal(A, B):
         not_before(A, B) -> precedes(B, A), not_after(A, B) -> precedes(A, B)
+      * with total_order=True and an explicit distinct-member domain:
+        minimum_of(A, D) -> precedes(A, each other member of D)
 
     A cycle in strict 'precedes' is reported as a contradiction. No reverse
     ordering, category-membership, or natural-language inference is assumed.
@@ -58,6 +60,8 @@ def derive_constraint_closure(
     for domain_name, members in (domains or {}).items():
         if not isinstance(domain_name, str) or not domain_name:
             raise ValueError("domain names must be non-empty strings")
+        if isinstance(members, (str, bytes)):
+            raise ValueError("domain members must be supplied as an iterable of distinct strings")
         member_list = list(members)
         if any(not isinstance(member, str) or not member for member in member_list):
             raise ValueError("domain members must be non-empty strings")
@@ -96,7 +100,10 @@ def derive_constraint_closure(
                             *candidate, "total_order_complement", ((subject, relation, obj),)
                         ))
             if total_order and relation in {"minimum_of", "maximum_of"}:
-                for member in normalized_domains.get(obj, ()):
+                domain_members = normalized_domains.get(obj, ())
+                if domain_members and subject not in domain_members:
+                    raise ValueError(f"{subject!r} is not a member of domain {obj!r}")
+                for member in domain_members:
                     if member == subject:
                         continue
                     candidate = ((subject, "precedes", member) if relation == "minimum_of"
