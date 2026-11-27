@@ -1,4 +1,4 @@
-# Short GPU experiment: full target NCFN, procedural rule constraints only.
+# 300-step diagnostic: full target NCFN, procedural rule constraints only.
 # This is a bounded architecture/training-path experiment, not language-model training.
 seed: 1337
 objective:
