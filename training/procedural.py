@@ -38,6 +38,46 @@ class ProceduralNegativeDataset(Dataset):
         selected = self.ids[self.mask]
         if selected.size and (selected.min() < 0 or selected.max() > 255):
             raise ValueError(f"forbidden class ID outside byte vocabulary in {split}")
+        metadata_path = root / f"constraints_{split}.jsonl"
+        if not metadata_path.exists():
+            raise FileNotFoundError(f"missing procedural training metadata: {metadata_path.name}")
+        records = [json.loads(line) for line in metadata_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        if len(records) != len(self.tokens):
+            raise ValueError(f"procedural metadata row count mismatch in {split}")
+        for index, record in enumerate(records):
+            context = str(record.get("context", "")).encode("utf-8")
+            if context != self.tokens[index, 1:].astype(np.uint8).tobytes():
+                raise ValueError(f"procedural context/token mismatch in {split} row {index}")
+            if record.get("split") != split:
+                raise ValueError(f"procedural split metadata mismatch in {split} row {index}")
+            if bool(self.mask[index, :-1].any()):
+                raise ValueError(f"procedural negatives must be attached to the final context position in {split}")
+            actual = sorted(int(value) for value in self.ids[index, -1][self.mask[index, -1]])
+            declared = sorted(int(value) for value in record.get("forbidden_next_byte_ids", []))
+            if actual != declared or len(actual) != len(set(actual)):
+                raise ValueError(f"procedural sparse labels disagree with metadata in {split} row {index}")
+            rule_data = record.get("rules")
+            if not isinstance(rule_data, dict):
+                raise ValueError(f"procedural row lacks explicit rule provenance in {split}")
+            rules = TransitionRules(
+                state_count=int(rule_data["state_count"]),
+                step_sizes=tuple(int(value) for value in rule_data["step_sizes"]),
+                require_even_source_for_step=(
+                    None if rule_data.get("require_even_source_for_step") is None
+                    else int(rule_data["require_even_source_for_step"])
+                ),
+            )
+            source_state = int(record["source_state"])
+            forbidden_states = [value - ord("A") for value in actual]
+            if not verify_negative_labels(rules, source_state, forbidden_states):
+                raise ValueError(f"procedural negative label violates no rule in {split} row {index}")
+            expected_hash = hashlib.sha256(
+                json.dumps(rule_data, sort_keys=True).encode("utf-8")
+            ).hexdigest()
+            if record.get("rule_sha256") != expected_hash:
+                raise ValueError(f"procedural rule hash mismatch in {split} row {index}")
+            if any(value < ord("A") or value >= ord("A") + rules.state_count for value in actual):
+                raise ValueError(f"procedural forbidden symbol outside state alphabet in {split} row {index}")
 
     def __len__(self):
         return int(self.tokens.shape[0])
