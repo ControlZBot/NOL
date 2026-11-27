@@ -261,7 +261,7 @@ jobs:
           downloaded = api.kernels_output(
               kernel_id,
               path="kaggle-output",
-              file_pattern=r"test_report\\.json$",
+              file_pattern=r"test_report[.]json$",
               quiet=False,
           )
           print("Selected Kaggle evaluation output:", downloaded)
