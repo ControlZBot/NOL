@@ -1,4 +1,4 @@
-# 1,000-step goal-conditioned diagnostic: six seen rule pairs and six held-out recombinations.
+# 1,500-step goal-conditioned diagnostic: six seen rule pairs and six held-out recombinations.
 # This is a bounded architecture/training-path experiment, not language-model training.
 seed: 1337
 objective:
@@ -29,9 +29,9 @@ training:
   batch_size: 4
   grad_accum: 2
   warmup_steps: 30
-  max_steps: 1000
-  eval_every: 50
-  save_every: 250
+  max_steps: 1500
+  eval_every: 100
+  save_every: 500
   grad_clip: 1.0
   num_workers: 0
   amp: false  # FP32 diagnostic after observed FP16 gradient overflow
