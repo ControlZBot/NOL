@@ -150,8 +150,14 @@ class ConstraintFieldLayer(nn.Module):
         # Explicit subtraction is a structural feature of the proposed core.
         unconstrained_field = local + memory
         field = unconstrained_field - (inhibition * inhibition_scale)
-        constraint_delta = (self.constraint_field(normalized)
-                            if self.constraint_field is not None else torch.zeros_like(normalized))
+        constraint_trace = {}
+        if self.constraint_field is not None:
+            if collect_trace:
+                constraint_delta, constraint_trace = self.constraint_field(normalized, return_stats=True)
+            else:
+                constraint_delta = self.constraint_field(normalized)
+        else:
+            constraint_delta = torch.zeros_like(normalized)
         field = field + constraint_delta
         field = torch.tanh(self.field_projection(field))
         field_delta = self.dropout(self.field_output(field))
@@ -174,6 +180,7 @@ class ConstraintFieldLayer(nn.Module):
             "state_rms": self._rms(x),
             "constraint_delta_rms": self._rms(constraint_delta),
         }
+        trace.update(constraint_trace)
         return x, trace
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
