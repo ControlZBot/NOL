@@ -82,7 +82,7 @@ The model remains a language model. These mechanisms change how it processes and
 
 Pure negative constraints generally underdetermine a unique answer: many outputs may avoid all known forbidden outcomes. Search, memory, and inference can reduce uncertainty without adding positive training targets, but they do not remove this limitation.
 
-The unified training framework supports a strict-negative reference profile and explicitly declared research profiles with additional structural or positive signals. These are controlled experiments in one ecosystem. Results from a profile using positive signals must never be attributed to strict negative-only optimization alone.
+The first-model training framework remains strictly negative-only. The unified framework may compare multiple explicitly declared negative-only objective families, including local forbidden-continuation penalties, multi-negative set constraints, sequence-level forbidden-pattern constraints, relational constraint penalties, and NAPS trajectory-exclusion experiments. Each signal must be traceable to an explicitly forbidden outcome or violated constraint; positive next-byte targets, positive cross-entropy, and reward-based success signals are excluded from the current first-model plan.
 
 ## 7. Required experiments
 
