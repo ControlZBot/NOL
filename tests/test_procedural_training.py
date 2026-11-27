@@ -15,6 +15,9 @@ def test_procedural_dataset_loads_sparse_multi_negative_batches(tmp_path):
     tokens, ids, mask = dataset[0]
     assert tokens.ndim == 1
     assert ids.ndim == 2 and ids.shape == mask.shape
+    assert ids.shape[0] == tokens.shape[0]
+    assert tokens[-1].item() == ord(';')
+    assert mask[-1].any() and not mask[:-1].any()
     assert mask.dtype == torch.bool
     assert mask.any()
     assert int(mask.sum()) > 1
@@ -33,7 +36,7 @@ model:
   dim: 32
   n_layers: 2
   ffn_mult: 2
-  max_seq_len: 26
+  max_seq_len: 27
   local_kernels: [3, 5, 9]
   memory_eps: 1.0e-5
   dropout: 0.0
