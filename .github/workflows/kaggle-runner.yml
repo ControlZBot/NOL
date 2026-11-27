@@ -13,6 +13,7 @@ on:
           - profile
           - smoke
           - train
+          - collect
       research_dataset_id:
         description: "Optional Kaggle dataset ID containing the reviewed NOL corpus (owner/slug)"
         type: string
@@ -73,6 +74,7 @@ jobs:
         run: python -m pip install --disable-pip-version-check --quiet kaggle
 
       - name: Build private source bundle
+        if: env.REQUESTED_MODE != 'collect'
         shell: bash
         run: |
           set -euo pipefail
@@ -98,6 +100,7 @@ jobs:
           PY
 
       - name: Publish or update private source dataset
+        if: env.REQUESTED_MODE != 'collect'
         shell: bash
         run: |
           set -euo pipefail
@@ -129,7 +132,14 @@ jobs:
             train)
               [[ -n "$RESEARCH_DATASET_ID" ]] || { echo "Training requires research_dataset_id."; exit 1; }
               [[ "$CONFIRM_FULL_TRAINING" == "true" ]] || { echo "Full target training is approval-gated; set confirm_full_training=true."; exit 1; }
-              KAGGLE_TIMEOUT=7200
+              # Kaggle documents a maximum 12-hour GPU notebook session.
+              # The GitHub job submits and exits; collection is a separate dispatch.
+              KAGGLE_TIMEOUT=43200
+              ;;
+            collect)
+              echo "SELECTED_MODE=collect" >> "$GITHUB_ENV"
+              echo "KAGGLE_TIMEOUT=0" >> "$GITHUB_ENV"
+              exit 0
               ;;
             *)
               echo "Unsupported mode: $MODE"
@@ -189,12 +199,14 @@ jobs:
           echo "Selected NOL experiment: $MODE"
 
       - name: Submit Kaggle run
+        if: env.SELECTED_MODE != 'collect'
         shell: bash
         run: |
           set -euo pipefail
           kaggle kernels push -p kaggle-kernel --timeout "$KAGGLE_TIMEOUT"
 
       - name: Wait for Kaggle completion
+        if: env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'collect'
         shell: bash
         run: |
           set -euo pipefail
@@ -216,7 +228,7 @@ jobs:
           exit 1
 
       - name: Download Kaggle outputs
-        if: always()
+        if: always() && env.SELECTED_MODE != 'train'
         continue-on-error: true
         shell: bash
         run: |
@@ -225,7 +237,7 @@ jobs:
           kaggle kernels output "$KERNEL_ID" -p kaggle-output || true
 
       - name: Upload experiment outputs
-        if: always()
+        if: always() && env.SELECTED_MODE != 'train'
         uses: actions/upload-artifact@v4
         with:
           name: nol-kaggle-${{ github.run_id }}
