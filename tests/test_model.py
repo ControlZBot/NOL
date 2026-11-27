@@ -110,3 +110,35 @@ def test_inhibitory_intervention_is_zero_when_stream_is_absent():
     rows = model.inspect_inhibitory_interventions(x)
     assert all(row["feature_delta_rms"] == 0.0 and row["mean_output_kl"] == 0.0 for row in rows)
 
+
+
+def test_unified_constraint_field_is_integrated_and_causal():
+    torch.manual_seed(29)
+    cfg = ModelConfig(dim=64, n_layers=2, max_seq_len=32, local_kernels=(3, 5, 9),
+                      use_unified_constraint_field=True)
+    model = NOLFieldNetwork(cfg).eval()
+    original = torch.randint(0, 257, (1, 16))
+    changed = original.clone()
+    changed[:, 10:] = torch.randint(0, 257, changed[:, 10:].shape)
+    with torch.no_grad():
+        a = model(original)
+        b = model(changed)
+        _, traces = model.inspect_fields(original)
+    assert a.shape == (1, 16, 256)
+    assert torch.allclose(a[:, :10], b[:, :10], atol=1e-6, rtol=1e-5)
+    assert "constraint_delta_rms" in traces[0]
+    assert all(torch.isfinite(torch.tensor(v)) for row in traces for v in row.values())
+    report = model.architecture_report()
+    assert report["uses_unified_constraint_field"] is True
+    assert "conflict_detection" in report["constraint_subsystems"]
+
+
+def test_unified_constraint_field_can_be_disabled_for_ablation():
+    cfg = ModelConfig(dim=64, n_layers=1, local_kernels=(3, 5, 9),
+                      use_unified_constraint_field=False)
+    model = NOLFieldNetwork(cfg)
+    x = torch.randint(0, 257, (1, 12))
+    logits = model(x)
+    logits.float().square().mean().backward()
+    assert logits.shape == (1, 12, 256)
+    assert model.architecture_report()["constraint_subsystems"] == []
