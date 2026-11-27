@@ -79,13 +79,13 @@ def masked_unlikelihood_loss(logits, negative_targets, negative_mask, eps=1e-7, 
 
 def adaptive_negative_pressure_weights(
     logits, negative_targets, negative_mask, *,
-    min_weight=0.5, max_weight=2.0, power=0.5,
+    min_weight=0.5, max_weight=2.0, power=0.5, reference_probability=None,
 ):
     """Detached hard-negative weighting based only on currently forbidden mass.
 
     More probable forbidden continuations receive more optimization weight.
-    Weights are normalized to mean one over selected positions, so this changes
-    relative pressure rather than the overall loss scale. No positive target
+    Weights are calibrated against the uniform byte probability by default,
+    so the mechanism remains active even with one negative per microbatch. No positive target
     or alternative-class reward is introduced.
     """
     mask = _validate(logits, negative_targets, negative_mask)
@@ -97,9 +97,11 @@ def adaptive_negative_pressure_weights(
     with torch.no_grad():
         log_probs = F.log_softmax(logits.float(), dim=-1)
         selected = log_probs[mask].gather(-1, targets[mask].unsqueeze(-1)).squeeze(-1).exp()
-        relative = selected / selected.mean().clamp_min(1e-8)
+        reference = (1.0 / logits.shape[-1]) if reference_probability is None else float(reference_probability)
+        if not 0.0 < reference < 1.0:
+            raise ValueError("reference_probability must be between 0 and 1")
+        relative = selected / reference
         weights = relative.clamp(float(min_weight), float(max_weight)).pow(float(power))
-        weights = weights / weights.mean().clamp_min(1e-8)
         full = torch.ones_like(negative_mask, dtype=torch.float32, device=logits.device)
         full[mask] = weights
     return full.detach()
