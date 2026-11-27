@@ -27,6 +27,27 @@ def test_log_odds_gradient_does_not_vanish_when_forbidden_class_dominates():
     assert torch.all(odds_gradient[0, 0, 1:] < 0)
 
 
+
+def test_log_odds_reduces_mass_for_254_forbidden_and_two_legal_classes():
+    # Mirrors the procedural task's extreme 254:2 class imbalance.
+    logits = torch.zeros((1, 1, 256), requires_grad=True)
+    mask = torch.ones((1, 1, 256), dtype=torch.bool)
+    mask[..., -2:] = False
+
+    before = logits.detach().softmax(-1)[..., :-2].sum()
+    stats = negative_set_log_odds_loss(logits, mask, mass_budget=0.01)
+    stats.loss.backward()
+    assert torch.isfinite(stats.loss)
+    assert torch.isfinite(logits.grad).all()
+    assert torch.all(logits.grad[..., :-2] > 0)
+    assert torch.all(logits.grad[..., -2:] < 0)
+
+    with torch.no_grad():
+        updated = logits - 1.0 * logits.grad
+    after = updated.softmax(-1)[..., :-2].sum()
+    assert after < before
+
+
 def test_log_odds_has_same_mass_budget_boundary():
     mask = torch.tensor([[[True, True, False, False]]])
     # Negative mass is 0.005, below the 0.01 budget.
