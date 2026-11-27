@@ -136,6 +136,11 @@ def write_split(out_dir, name, docs, sample_count, seq_len, seed, families, nega
                 "corruption_family": family,
                 "negative_positions": len(supervised_positions),
                 "changed_positions": len(changed_positions),
+                "source_normalized_sha256": hashlib.sha256(raw).hexdigest(),
+                "source_normalized_bytes": len(raw),
+                "clean_prefix_sha256": hashlib.sha256(clean_segment[:changed_positions[0]]).hexdigest(),
+                "original_byte": int(clean_segment[changed_positions[0]]),
+                "negative_byte": int(corrupted[changed_positions[0]]),
                 "first_divergence_position": int(changed_positions[0]),
                 "negative_position_policy": negative_position_policy,
                 "fallback_substitution": bool(fallback_substitution),
@@ -239,6 +244,7 @@ def main():
         "source_documents": [
             {"name": p.name, "path": str(p.relative_to(source_dir)),
              "sha256": source_hash, "bytes": len(raw),
+             "normalized_sha256": hashlib.sha256(raw).hexdigest(), "normalized_bytes": len(raw),
              **({"provenance": source_records[str(p.relative_to(source_dir))]} if source_records else {})}
             for p, raw, source_hash in docs
         ],

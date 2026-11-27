@@ -156,6 +156,10 @@ def test_first_divergence_policy_supervises_only_a_byte_with_clean_prefix(tmp_pa
         assert observed[:first] == clean_segment[:first]
         assert observed[first] != clean_segment[first]
         assert meta["changed_positions"] >= 1
+        assert meta["original_byte"] == clean_segment[first]
+        assert meta["negative_byte"] == observed[first]
+        assert meta["source_normalized_sha256"] == hashlib.sha256(source).hexdigest()
+        assert meta["clean_prefix_sha256"] == hashlib.sha256(clean_segment[:first]).hexdigest()
 
 
 def test_all_changed_policy_preserves_legacy_multi_position_masks(tmp_path):
