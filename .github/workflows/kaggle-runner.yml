@@ -26,6 +26,7 @@ on:
     branches:
       - automation/kaggle-profile-runner
       - research/negative-provenance-v0.13
+      - research/unified-nol-ecosystem-v0.16
     paths:
       - ".github/workflows/kaggle-runner.yml"
       - "notebooks/kaggle_train.ipynb"
