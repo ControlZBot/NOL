@@ -63,6 +63,24 @@ training:
     assert (tmp_path / "run" / "checkpoint_final.pt").exists()
     assert json.loads((tmp_path / "run" / "test_report.json").read_text())["evaluation_only"] is True
 
+    # Resume from the first optimizer checkpoint and require exact equality
+    # with the uninterrupted two-step run.
+    full_state = torch.load(
+        tmp_path / "run" / "checkpoint_final.pt", map_location="cpu", weights_only=False
+    )["model"]
+    resumed = train_procedural(
+        config_path, tmp_path / "data", resume=str(tmp_path / "run" / "checkpoint_0.pt")
+    )
+    resumed_state = torch.load(
+        tmp_path / "run" / "checkpoint_final.pt", map_location="cpu", weights_only=False
+    )["model"]
+    assert resumed["steps"] == 2
+    assert all(torch.equal(full_state[name], resumed_state[name]) for name in full_state)
+    metric_rows = [
+        json.loads(line) for line in (tmp_path / "run" / "metrics.jsonl").read_text().splitlines()
+    ]
+    assert [row["step"] for row in metric_rows] == [0, 1]
+
 
 def test_procedural_evaluation_reports_set_mass_not_individual_class_probability(tmp_path):
     write_dataset(tmp_path, seed=20, per_rule=2)
