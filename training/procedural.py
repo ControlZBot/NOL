@@ -443,14 +443,23 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 model.parameters(), grad_clip
             )
             grad_norm_value = float(grad_norm)
+            mean_loss_value = sum(losses) / len(losses)
             if not math.isfinite(grad_norm_value):
                 optimizer.zero_grad(set_to_none=True)
                 raise FloatingPointError(f"non-finite gradient norm at step {step}")
-            if grad_norm_value <= 0.0:
+            if grad_norm_value <= 0.0 and mean_loss_value > 0.0:
                 optimizer.zero_grad(set_to_none=True)
-                raise FloatingPointError(f"zero gradient norm at step {step}; optimizer update would be a no-op")
+                raise FloatingPointError(
+                    f"positive loss with zero gradient norm at step {step}; expected a usable training signal"
+                )
             scaler_scale_before = float(scaler.get_scale()) if hasattr(scaler, "get_scale") else 1.0
-            scaler.step(optimizer)
+            if grad_norm_value > 0.0:
+                scaler.step(optimizer)
+                update_applied = True
+            else:
+                # A zero-loss batch is already inside the constraint budget.
+                # Do not let stale Adam momentum move parameters on a no-signal batch.
+                update_applied = False
             scaler.update()
             scaler_scale_after = float(scaler.get_scale()) if hasattr(scaler, "get_scale") else scaler_scale_before
             if amp and scaler_scale_after < scaler_scale_before:
@@ -458,10 +467,10 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
             row = {
                 "step": step,
                 "learning_rate": lr,
-                "loss": sum(losses) / len(losses),
+                "loss": mean_loss_value,
                 "gradient_norm": grad_norm_value,
                 "amp_scale": scaler_scale_after,
-                "optimizer_update_applied": True,
+                "optimizer_update_applied": update_applied,
                 "device": str(device),
                 "objective": f"strict_negative_{objective_name}",
             }
