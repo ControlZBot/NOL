@@ -9,7 +9,7 @@ import numpy as np
 import torch
 import yaml
 from torch.utils.data import Dataset, DataLoader
-from training.sampler import StatefulRandomSampler
+from training.sampler import StatefulRandomSampler, ConstraintCurriculumSampler
 from tqdm import tqdm
 
 from architecture.model import ModelConfig, NOLFieldNetwork
@@ -143,7 +143,15 @@ def main():
     requested_workers = int(training_cfg.get("num_workers", 0))
     if requested_workers != 0:
         print("note: forcing num_workers=0 for exact mid-epoch sampler recovery")
-    sampler = StatefulRandomSampler(train_dataset, generator=loader_generator)
+    curriculum_cfg = training_cfg.get("constraint_curriculum", {})
+    if curriculum_cfg.get("enabled", False):
+        difficulty = np.asarray(train_dataset.masks.sum(axis=1), dtype=np.int64).tolist()
+        sampler = ConstraintCurriculumSampler(
+            train_dataset, difficulty, generator=loader_generator,
+            initial_fraction=curriculum_cfg.get("initial_fraction", 0.25),
+        )
+    else:
+        sampler = StatefulRandomSampler(train_dataset, generator=loader_generator)
     train_loader = DataLoader(
         train_dataset,
         batch_size=int(training_cfg["batch_size"]),
@@ -192,7 +200,7 @@ def main():
         "optimizer": config["optimizer"],
         "training_contract": {
             key: training_cfg.get(key) for key in
-            ("batch_size", "grad_accum", "warmup_steps", "grad_clip", "amp", "require_first_divergence_negative_policy")
+            ("batch_size", "grad_accum", "warmup_steps", "grad_clip", "amp", "require_first_divergence_negative_policy", "constraint_curriculum", "adaptive_negative_pressure")
         },
         "seed": seed,
     }
@@ -245,6 +253,8 @@ def main():
                 try:
                     batch = next(iterator)
                 except StopIteration:
+                    if isinstance(sampler, ConstraintCurriculumSampler):
+                        sampler.set_progress(step / max(1, int(training_cfg["max_steps"])))
                     iterator = iter(train_loader)
                     batch = next(iterator)
                 if bool(batch[1][:, 1:].any()):
