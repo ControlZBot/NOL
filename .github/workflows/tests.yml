@@ -1,5 +1,7 @@
 name: NOL software checks
 
+# Keep the active source-audit branch covered by the complete software suite.
+
 on:
   push:
     branches:
