@@ -13,7 +13,7 @@ import yaml
 from torch.utils.data import Dataset, DataLoader
 
 from architecture.model import ModelConfig, NOLFieldNetwork
-from data.procedural_constraints import TransitionRules, verify_negative_labels
+from data.procedural_constraints import TransitionRules, verify_negative_labels, shortest_path_next_states
 from data.audit import sha256_file
 from objectives.set_mass import (
     sparse_negative_set_log_odds_loss,
@@ -118,27 +118,30 @@ class ProceduralNegativeDataset(Dataset):
                 or goal_symbol[0] - ord("A") == source_state
             ):
                 raise ValueError(f"procedural context goal is outside the task alphabet in {split} row {index}")
-            legal_class_ids = tuple(
-                ord("A") + state for state in range(rules.state_count)
-                if rules.allows(source_state, state)
-            )
+            goal_state = goal_symbol[0] - ord("A")
+            raw_goal_state = record.get("goal_state")
+            if isinstance(raw_goal_state, bool) or raw_goal_state != goal_state:
+                raise ValueError(f"procedural goal metadata/context mismatch in {split} row {index}")
+            legal_states = shortest_path_next_states(rules, source_state, goal_state)
+            if not legal_states:
+                raise ValueError(f"procedural task has no shortest-path successor in {split} row {index}")
+            legal_class_ids = tuple(ord("A") + state for state in legal_states)
             expected_forbidden_ids = sorted(set(range(256)) - set(legal_class_ids))
             if actual != expected_forbidden_ids:
                 raise ValueError(
-                    f"procedural forbidden set is incomplete or rule-invalid in {split} row {index}"
+                    f"procedural forbidden set is incomplete or goal-invalid in {split} row {index}"
                 )
             forbidden_states = [
                 value - ord("A") for value in actual
                 if ord("A") <= value < ord("A") + rules.state_count
             ]
             expected_forbidden_states = [
-                state for state in range(rules.state_count)
-                if not rules.allows(source_state, state)
+                state for state in range(rules.state_count) if state not in legal_states
             ]
             if sorted(forbidden_states) != expected_forbidden_states:
                 raise ValueError(f"procedural in-alphabet forbidden set is invalid in {split} row {index}")
-            if not verify_negative_labels(rules, source_state, forbidden_states):
-                raise ValueError(f"procedural negative label violates no rule in {split} row {index}")
+            if not verify_negative_labels(rules, source_state, forbidden_states, goal_state):
+                raise ValueError(f"procedural negative label violates goal constraint in {split} row {index}")
             expected_hash = hashlib.sha256(
                 json.dumps(rule_data, sort_keys=True).encode("utf-8")
             ).hexdigest()
