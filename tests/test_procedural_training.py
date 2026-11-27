@@ -161,3 +161,24 @@ def test_procedural_dataset_rejects_context_rule_mismatch(tmp_path):
     )
     with pytest.raises(ValueError, match="context does not encode"):
         ProceduralNegativeDataset(tmp_path, "train")
+
+
+
+def test_procedural_dataset_rejects_incomplete_forbidden_complement(tmp_path):
+    write_dataset(tmp_path, seed=25, per_rule=2)
+    metadata_path = tmp_path / "constraints_train.jsonl"
+    metadata = [json.loads(line) for line in metadata_path.read_text().splitlines()]
+    ids_path = tmp_path / "negative_class_ids_train.npy"
+    mask_path = tmp_path / "negative_id_mask_train.npy"
+    ids = np.load(ids_path)
+    mask = np.load(mask_path)
+    removed = metadata[0]["forbidden_next_byte_ids"].pop()
+    slot = int(np.flatnonzero(mask[0, -1] & (ids[0, -1] == removed))[0])
+    mask[0, -1, slot] = False
+    np.save(ids_path, ids)
+    np.save(mask_path, mask)
+    metadata_path.write_text(
+        "\n".join(json.dumps(item, sort_keys=True) for item in metadata) + "\n"
+    )
+    with pytest.raises(ValueError, match="forbidden set is incomplete"):
+        ProceduralNegativeDataset(tmp_path, "train")
