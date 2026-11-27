@@ -37,6 +37,7 @@ def assess_preflight(config, dataset_audit, profile_report, config_sha256,
     checks["training_requires_cuda"] = bool(train_cfg.get("require_cuda", False))
     checks["actual_cuda_profile"] = profile_report.get("device_type") == "cuda"
     checks["at_least_five_profile_steps"] = int(profile_report.get("profile_steps", 0)) >= 5
+    checks["profile_warmup_steps"] = int(profile_report.get("warmup_steps", 0)) >= 2
     checks["finite_profile_losses"] = bool(profile_report.get("all_losses_finite"))
     checks["finite_profile_gradients"] = bool(profile_report.get("all_gradient_norms_finite"))
     checks["nonzero_profile_gradients"] = bool(profile_report.get("all_steps_had_nonzero_gradient"))
