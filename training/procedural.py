@@ -15,7 +15,10 @@ from torch.utils.data import Dataset, DataLoader
 from architecture.model import ModelConfig, NOLFieldNetwork
 from data.procedural_constraints import TransitionRules, verify_negative_labels
 from data.audit import sha256_file
-from objectives.set_mass import sparse_negative_set_mass_loss
+from objectives.set_mass import (
+    sparse_negative_set_log_odds_loss,
+    sparse_negative_set_mass_loss,
+)
 from training.amp import make_grad_scaler
 from training.checkpoint import save_checkpoint, load_checkpoint
 from training.sampler import StatefulRandomSampler, create_iterator_preserving_rng
@@ -158,10 +161,22 @@ class ProceduralNegativeDataset(Dataset):
         )
 
 
-def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=None, mass_budget: float = 0.01):
+def _procedural_loss_function(objective_name: str):
+    if objective_name == "negative_set_mass":
+        return sparse_negative_set_mass_loss
+    if objective_name == "negative_set_log_odds":
+        return sparse_negative_set_log_odds_loss
+    raise ValueError(f"unsupported procedural negative-only objective: {objective_name}")
+
+
+def evaluate_procedural(
+    model, dataset, batch_size: int, device, max_batches=None,
+    mass_budget: float = 0.01, objective_name: str = "negative_set_mass",
+):
     """Evaluate constraint satisfaction and output collapse at the constrained final position."""
     if dataset is None:
         return {"status": "unavailable"}
+    loss_function = _procedural_loss_function(objective_name)
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=0)
     mass_sum = 0.0
     max_mass = 0.0
@@ -176,6 +191,7 @@ def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=Non
     top1_confidence_sum = 0.0
     legal_class_count_sum = 0.0
     loss_sum = 0.0
+    top1_class_counts = torch.zeros(256, dtype=torch.long)
     batches = 0
     sample_offset = 0
     with _temporary_eval_mode(model), torch.no_grad():
@@ -199,7 +215,7 @@ def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=Non
                 active_sum += float((valid_mass > mass_budget).float().sum())
                 position_count += valid_mass.numel()
                 negative_count += int(mask.sum())
-                loss = sparse_negative_set_mass_loss(
+                loss = loss_function(
                     logits, ids, mask, mass_budget=mass_budget
                 ).loss
                 loss_sum += float(loss) * valid_mass.numel()
@@ -224,6 +240,9 @@ def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=Non
                     1.0 - legal_mass - out_of_alphabet_mass
                 ).clamp_min(0.0)
                 top1_ids = final_probabilities.argmax(dim=-1)
+                top1_class_counts += torch.bincount(
+                    top1_ids.detach().cpu(), minlength=256
+                )
                 top1_is_legal = legal_mask.gather(1, top1_ids[:, None]).squeeze(1)
                 legal_mass_sum += float(legal_mass.sum())
                 out_of_alphabet_mass_sum += float(out_of_alphabet_mass.sum())
@@ -253,6 +272,11 @@ def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=Non
         "mean_top1_confidence": top1_confidence_sum / denominator if position_count else float("nan"),
         "mean_legal_class_count": legal_class_count_sum / denominator if position_count else float("nan"),
         "output_entropy_nats": entropy_sum / denominator if position_count else float("nan"),
+        "top1_class_counts": top1_class_counts.tolist(),
+        "unique_top1_classes": int((top1_class_counts > 0).sum()),
+        "max_top1_class_fraction": (
+            float(top1_class_counts.max()) / position_count if position_count else float("nan")
+        ),
     }
 
 def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str | None = None):
@@ -324,8 +348,8 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     amp = device.type == "cuda" and bool(training.get("amp", True))
     scaler = make_grad_scaler(amp)
     objective = config.get("objective", {})
-    if objective.get("name", "negative_set_mass") != "negative_set_mass":
-        raise ValueError("procedural_sparse currently supports only negative_set_mass")
+    objective_name = str(objective.get("name", "negative_set_mass"))
+    loss_function = _procedural_loss_function(objective_name)
     mass_budget = float(objective.get("mass_budget", 0.01))
     if not math.isfinite(mass_budget) or not 0.0 < mass_budget < 1.0:
         raise ValueError("mass_budget must be finite and between 0 and 1")
@@ -380,10 +404,10 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     warmup = max(0, int(training.get("warmup_steps", 0)))
     eval_every = int(training.get("eval_every", 0))
     starting_metrics = {
-        "train": evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget),
-        "validation": evaluate_procedural(model, validation, batch_size, device, mass_budget=mass_budget),
-        "test_in_distribution": evaluate_procedural(model, test, batch_size, device, mass_budget=mass_budget),
-        "test_held_out_rules": evaluate_procedural(model, held_out_test, batch_size, device, mass_budget=mass_budget),
+        "train": evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
+        "validation": evaluate_procedural(model, validation, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
+        "test_in_distribution": evaluate_procedural(model, test, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
+        "test_held_out_rules": evaluate_procedural(model, held_out_test, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
     }
     iterator = create_iterator_preserving_rng(loader)
     with metrics_path.open("a", encoding="utf-8") as log:
@@ -406,7 +430,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 tokens, ids, mask = tokens.to(device), ids.to(device), mask.to(device)
                 with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=amp):
                     logits = model(tokens)
-                    stats = sparse_negative_set_mass_loss(
+                    stats = loss_function(
                         logits, ids, mask, mass_budget=mass_budget
                     )
                     loss = stats.loss / len(micro_batches)
@@ -429,7 +453,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 "loss": sum(losses) / len(losses),
                 "gradient_norm": float(grad_norm),
                 "device": str(device),
-                "objective": "strict_negative_set_mass",
+                "objective": f"strict_negative_{objective_name}",
             }
             if eval_every > 0 and (step + 1) % eval_every == 0:
                 row["train"] = evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget)
@@ -447,16 +471,17 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         max_steps - 1, config, seed, generator, sampler, data_contract,
     )
     final_metrics = {
-        "train": evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget),
-        "validation": evaluate_procedural(model, validation, batch_size, device, mass_budget=mass_budget),
-        "test_in_distribution": evaluate_procedural(model, test, batch_size, device, mass_budget=mass_budget),
-        "test_held_out_rules": evaluate_procedural(model, held_out_test, batch_size, device, mass_budget=mass_budget),
+        "train": evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
+        "validation": evaluate_procedural(model, validation, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
+        "test_in_distribution": evaluate_procedural(model, test, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
+        "test_held_out_rules": evaluate_procedural(model, held_out_test, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
     }
     history = [
         json.loads(line) for line in metrics_path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
     test_report = {
+        "objective": {"name": objective_name, "mass_budget": mass_budget},
         "evaluation_only": True,
         "used_for_checkpoint_selection": False,
         "starting_metrics": starting_metrics,
@@ -467,6 +492,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     (output_dir / "data_contract.json").write_text(json.dumps(data_contract, indent=2), encoding="utf-8")
     return {
         "status": "completed", "device": str(device), "steps": max_steps,
+        "objective": objective_name,
         "test": final_metrics["test_held_out_rules"],
         "in_distribution_test": final_metrics["test_in_distribution"],
     }
