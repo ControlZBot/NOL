@@ -230,64 +230,85 @@ The v0.13 provenance, v0.14 unified constraint architecture, v0.15 experience-me
 No accelerator run, reviewed-data smoke test, full training run, or merge is authorized by this document.
 
 
-## 10. Learning-signal strategy: negative, positive, and combined experiments
 
-The ecosystem does not assume that one supervision philosophy must solve every learning problem. It uses one training framework with explicit, auditable objective profiles and schedules.
+## 10. Negative-only learning strategy and experimental objective families
 
-### Reference negative objective
+**First-model training remains strictly negative-only.** Positive next-byte targets, positive cross-entropy, reward-based success signals, and hybrid objectives are excluded from the current first-model plan. This is a deliberate research boundary, not a claim that positive learning is universally undesirable.
 
-Preserve the current strict-negative objective as the reference hypothesis. It penalizes probability assigned to marked negative continuations. It does not identify a unique correct alternative and must not be described as doing so.
+The unified framework may investigate multiple negative-only objective families. They must all preserve the rule that optimizer updates are driven by explicitly identified forbidden outcomes or violated constraints, not by hidden positive answer targets.
 
-### Positive objective candidate
+### Reference objective: local forbidden-continuation penalty
 
-The first positive-learning comparison should be a conventional causal next-byte cross-entropy objective using clean next-byte targets. This is a deliberately clear baseline, not a commitment to use it in every experiment.
+Retain the current negative-only objective as the reference:
 
-Positive targets provide information about which continuation occurred in the training data. This can fill information gaps that negative constraints alone cannot resolve, but it changes the learning hypothesis and may introduce memorization, dataset bias, or interference with previously learned representations.
+`L_neg = mean(relu(log P_theta(y_neg | context) - log(margin)))`
 
-### Schedules to compare
+The model is penalized when a designated forbidden continuation receives probability above the configured margin. This does not identify which alternative continuation is correct.
 
-Implement these as schedules/profiles in the same trainer, not separate model forks:
+### Candidate negative-only experiments
 
-1. **Negative-only reference:** optimize only the current negative objective.
-2. **Positive-only reference:** optimize causal next-byte cross-entropy from random initialization, using the same architecture and comparable data/compute where feasible. This isolates what positive supervision contributes.
-3. **Sequential negative → positive:** train a defined negative-only phase, then continue from that checkpoint with positive next-byte learning. Measure retention and forgetting of negative-phase behavior.
-4. **Joint objective:** optimize a declared weighted combination of negative and positive losses on the same training schedule. Log each component separately and measure gradient interaction.
-5. **Alternating schedule:** alternate explicitly bounded negative and positive phases or batches. Measure oscillation, interference, and retention.
-6. **Optional staged return:** if sequential learning forgets earlier behavior, test revisiting negative constraints after positive learning. This is an experiment, not an assumed fix.
+1. **Multi-negative set constraints:** mark multiple forbidden byte candidates at a position or context. Define set-mass and per-class variants carefully; test their behavior when the negative set is large or incomplete.
+2. **Sequence-level forbidden-pattern constraints:** penalize probability assigned to explicitly forbidden short sequences or patterns, rather than only individual byte continuations. Specify how sequence probability is estimated and avoid exponential enumeration.
+3. **Relational constraint penalties:** penalize neural states or outputs that violate explicitly supplied relations, ordering rules, or consistency constraints. These signals must be documented as structural constraints, not positive answer labels.
+4. **NAPS trajectory exclusion:** investigate whether recurrent activation trajectories associated with explicitly detected violations can be suppressed or diverted. This is experimental; it must not assume that activation magnitude or stability indicates correctness.
+5. **Counterfactual negative constraints:** create controlled alternative contexts and mark only outcomes known to violate a stated rule. Audit each negative label because a merely different answer is not necessarily invalid.
+6. **Constraint propagation across positions:** test whether a detected violation can be attributed to relevant earlier/later latent states without incorrectly penalizing valid context.
 
-For every profile:
-- record the exact objective terms, weights, schedule, data provenance, and optimizer state;
-- use matched initializations and comparable compute for fair comparisons;
-- evaluate both positive-task performance and negative-constraint compliance;
-- measure forgetting before and after each phase;
-- include multiple seeds;
-- never attribute a hybrid result to strict negative-only learning.
+These are candidate experiments, not approved claims of capability. Start with one mechanism at a time, implement objective-specific tests, and compare each against the reference objective at matched compute.
 
-Do not assume loss magnitudes are comparable. Before combining terms, inspect scale, gradient norms, direction conflicts, and sensitivity to weights. A combined loss is not automatically better than staged training.
+### Strict requirements
 
-## 11. What kind of sequence generation and training NOL uses
+- No clean next-byte targets in the strict-negative profile.
+- No positive cross-entropy or hidden reward signal.
+- No treating an unobserved alternative as automatically forbidden.
+- Record negative-label provenance, source context, corruption type, and validity review.
+- Keep objective terms independently logged and ablatable.
+- If a signal rewards a desired answer rather than penalizing a demonstrably forbidden outcome, it is not part of the strict-negative profile.
+- A negative-only objective can be underdetermined; report that limitation rather than silently adding positive supervision.
 
-### Default: causal autoregressive byte prediction
+## 11. Sequence generation, training, and inference
 
-The current NCFN design is a causal byte-level sequence model with a 256-byte output vocabulary. Its natural baseline generation method is autoregressive: predict a byte distribution from the preceding context, select/sample a byte, append it to the context, and repeat.
+### Default generation: causal autoregressive bytes
 
-During positive next-byte training, the model receives a sequence prefix and is trained against the actual next byte at each eligible position (teacher-forced causal training). The target at a position is the next byte, not the current input byte.
+The current NCFN is a causal byte-level sequence model with a 256-byte output vocabulary. Its first-model generation path is autoregressive:
 
-During strict-negative training, the same causal architecture receives corrupted/context sequences and the negative objective penalizes designated forbidden continuation bytes. It does not receive a clean positive next-byte target in that strict-negative profile.
+1. Encode the available byte context.
+2. Compute the next-byte distribution.
+3. Select or sample a byte.
+4. Append that byte to the context.
+5. Repeat until a stopping condition is reached.
 
-At inference, the baseline language-generation path is byte-by-byte autoregressive decoding. Bytes are not words or tokens: UTF-8 characters and words may span multiple bytes. Decoding can therefore require multiple byte steps to produce a human-readable character or word.
+This is byte-by-byte generation, not word-by-word generation. UTF-8 characters and words may span multiple bytes.
 
-### NAPS: iterative latent computation before/during readout
+### What the current negative-only training does
 
-NAPS adds recurrent latent-state evolution and optional pathway branching. This is a different computational process from diffusion over a corrupted text sequence. It may refine internal representations over multiple recurrent steps before a candidate byte distribution is read out. The first prototype should test this independently of changing the output-generation objective.
+Training and generation are related but not identical.
 
-### Diffusion and denoising: separate research direction, not the default
+For each training batch, the data pipeline supplies corrupted/context byte sequences, negative-position masks, and designated forbidden byte IDs. The model processes the causal context and produces byte distributions at the relevant positions. The optimizer applies the negative-only objective to the marked forbidden continuations.
 
-Diffusion-style text generation usually requires a defined corruption/noising process and a model trained to denoise or reconstruct partially corrupted sequences over iterative steps. It is not simply another name for recurrent neural computation.
+There is no clean positive next-byte target in this reference profile. The model is not rewarded for choosing a particular surviving byte merely because it was not marked negative.
 
-The current causal byte-level NCFN and negative-only objective do not constitute a text diffusion model. A genuine diffusion/denoising experiment would need a carefully specified corruption schedule, training target, attention/causality policy, sampling procedure, and evaluation. It may also require a distinct readout or sequence-training path.
+The data pipeline's clean source material is used offline to construct and audit corruption/provenance records; it is not passed to the optimizer as a positive target. The validity of each negative label remains a major research concern: a substituted byte may still be a valid continuation.
 
-Keep diffusion/denoising as a possible later experiment within the unified framework, but do not replace the current autoregressive baseline or delay the first model for it. Compare it only after the basic model and NAPS experiments are measurable.
+### NAPS: recurrent latent computation
+
+NAPS is an additional internal computation mechanism. It can iteratively evolve latent states and explore candidate pathways before a readout is selected. It does not by itself change the objective into diffusion or positive learning.
+
+The first NAPS prototype should be evaluated separately from the sequence-generation objective. It must demonstrate measurable benefit at matched compute before integration into the first-model training configuration.
+
+### Diffusion and denoising: separate future experiment
+
+Text diffusion generally corrupts sequences and trains a model to reconstruct or denoise them over iterative steps. Standard denoising objectives provide positive information about the desired reconstruction. That is not compatible with the current strict-negative-only boundary unless a genuinely negative-only alternative is carefully formulated—and a negative-only denoising objective may remain underdetermined.
+
+Therefore:
+- diffusion is not the first-model training or generation method;
+- do not call recurrent NAPS computation "diffusion";
+- keep diffusion/denoising as a separate future research direction;
+- require a precise objective, corruption schedule, inference procedure, and fair comparison before implementation.
+
+### First-model decision
+
+The first model uses **causal autoregressive byte generation with the strict negative-only training objective**, while NAPS is prototyped and evaluated as a separate recurrent latent-computation subsystem. This is a custom combination: conventional autoregressive decoding does not make the learning objective conventional.
 
 ## 12. Future experimental feature: Dream Consolidation
 
