@@ -42,3 +42,17 @@ def test_total_order_complement_requires_explicit_distinctness_and_assumption():
     ordered = derive_constraint_closure(facts, total_order=True)
     assert ("A", "precedes", "B") in ordered.facts
     assert any(item.rule == "total_order_complement" for item in ordered.derived)
+
+
+def test_declared_domain_minimum_generates_order_constraints():
+    result = derive_constraint_closure(
+        [
+            ("A", "minimum_of", "letters"),
+            ("B", "precedes", "C"),
+        ],
+        total_order=True,
+        domains={"letters": ["A", "B", "C"]},
+    )
+    assert ("A", "precedes", "B") in result.facts
+    assert ("A", "precedes", "C") in result.facts
+    assert ("B", "precedes", "C") in result.facts
