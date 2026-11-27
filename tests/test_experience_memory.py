@@ -96,3 +96,10 @@ def test_memory_rejects_reuse_of_record_id_with_different_content(tmp_path):
 def test_cosine_similarity_handles_large_finite_embeddings():
     similarity = ExperienceMemory._cosine((1e308, 1e308), (1e308, 0.0))
     assert similarity == pytest.approx(2 ** -0.5)
+
+
+
+def test_memory_honors_configured_sqlite_busy_timeout(tmp_path):
+    memory = ExperienceMemory(tmp_path / "timeout.sqlite3", timeout=1.5)
+    with memory._connection() as db:
+        assert db.execute("PRAGMA busy_timeout").fetchone()[0] == 1500
