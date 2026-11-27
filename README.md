@@ -28,7 +28,7 @@ NCFN does not use Transformer blocks or self-attention. An explicit relational-c
 | Input vocabulary | 257 |
 | Output vocabulary | 256 |
 | Local filter kernels | 3, 9, 27 |
-| Trainable parameters | 115,271,536 |
+| Trainable parameters | 103,659,376 |
 
 ## Negative-only objective
 
