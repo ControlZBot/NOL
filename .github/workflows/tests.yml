@@ -4,10 +4,13 @@ on:
   push:
     branches:
       - develop
+      - research/negative-provenance-v0.13
+      - automation/kaggle-profile-runner
   pull_request:
     branches:
       - main
       - develop
+      - research/negative-provenance-v0.13
 
 permissions:
   contents: read
