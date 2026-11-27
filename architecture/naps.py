@@ -122,5 +122,5 @@ class NAPSPathwaySearch(nn.Module):
             "max_abs": trajectory.detach().float().abs().amax(dim=(-1, -2)),
             "step_delta_rms": (
                 trajectory[1:].detach().float() - trajectory[:-1].detach().float()
-            ).square().mean(dim=(-1, -2, -3)).sqrt(),
+            ).square().mean(dim=(-1, -2)).sqrt(),
         }
