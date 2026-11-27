@@ -161,6 +161,14 @@ class ProceduralNegativeDataset(Dataset):
         )
 
 
+def _nonfinite_gradient_parameters(model):
+    """Return parameter names whose accumulated gradients contain NaN or Inf."""
+    return [
+        name for name, parameter in model.named_parameters()
+        if parameter.grad is not None and not bool(torch.isfinite(parameter.grad).all())
+    ]
+
+
 def _procedural_loss_function(objective_name: str):
     if objective_name == "negative_set_mass":
         return sparse_negative_set_mass_loss
@@ -448,10 +456,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
             scaler.unscale_(optimizer)
             # Detect AMP overflow before clipping: clip_grad_norm_ on Inf/NaN
             # gradients can obscure which parameter first became non-finite.
-            nonfinite_gradient_names = [
-                name for name, parameter in model.named_parameters()
-                if parameter.grad is not None and not bool(torch.isfinite(parameter.grad).all())
-            ]
+            nonfinite_gradient_names = _nonfinite_gradient_parameters(model)
             if nonfinite_gradient_names:
                 if amp:
                     # GradScaler recorded the overflow during unscale_; step()
@@ -479,7 +484,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                         "device": str(device),
                         "objective": f"strict_negative_{objective_name}",
                     }
-                    log.write(json.dumps(row, sort_keys=True) + "\\n")
+                    log.write(json.dumps(row, sort_keys=True) + "\n")
                     log.flush()
                     consecutive_amp_overflows += 1
                     if scale_after >= scale_before or consecutive_amp_overflows >= 5:
