@@ -36,7 +36,9 @@ def test_research_preflight_goes_only_with_matching_target_gpu_profile():
     report = assess_preflight(config, dataset, profile, "abc")
     assert report["status"] == "GO"
     assert report["passed_checks"] == report["total_checks"]
-    assert report["estimated_training_hours"] == 2.0 * 10000 / 3600
+    assert report["estimated_optimizer_compute_hours"] == 2.0 * 10000 / 3600
+    assert "Optimizer compute only" in report["runtime_estimate_scope"]
+    assert "lower-bound" in report["note"]
 
 
 def test_research_preflight_rejects_cpu_or_stale_profile():
