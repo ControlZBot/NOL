@@ -98,6 +98,33 @@ class NegativeDataset(Dataset):
         )
 
 
+
+def build_resume_contract(config, dataset_audit, data_dir):
+    """Fingerprint every setting that changes the optimizer's training trajectory.
+
+    max_steps is included because the curriculum's progress schedule is
+    calculated relative to the configured training horizon.
+    """
+    training_cfg = config["training"]
+    dataset_audit_sha256 = hashlib.sha256(
+        json.dumps(dataset_audit, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return {
+        "dataset_manifest_sha256": sha256_file(Path(data_dir) / "manifest.json"),
+        "dataset_audit_sha256": dataset_audit_sha256,
+        "model": config["model"],
+        "objective": config.get("objective", {"name": "log_probability_margin"}),
+        "optimizer": config["optimizer"],
+        "training_contract": {
+            key: training_cfg.get(key) for key in
+            ("batch_size", "grad_accum", "warmup_steps", "max_steps", "grad_clip",
+             "amp", "require_first_divergence_negative_policy", "constraint_curriculum",
+             "adaptive_negative_pressure", "gradient_geometry")
+        },
+        "seed": int(config.get("seed", 1337)),
+    }
+
+
 def evaluate_split(model, dataset, batch_size, device, max_batches=8, include_field_diagnostics=True):
     if dataset is None or len(dataset) == 0:
         return {}
@@ -268,21 +295,7 @@ def main():
     geometry_tracker = GradientGeometryTracker(geometry_cfg.get("chunks", 16)) if geometry_cfg.get("enabled", False) else None
     geometry_interval = max(1, int(geometry_cfg.get("interval", 25)))
 
-    dataset_audit_sha256 = hashlib.sha256(
-        json.dumps(dataset_audit, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
-    resume_contract = {
-        "dataset_manifest_sha256": sha256_file(Path(args.data_dir) / "manifest.json"),
-        "dataset_audit_sha256": dataset_audit_sha256,
-        "model": config["model"],
-        "objective": config.get("objective", {"name": "log_probability_margin"}),
-        "optimizer": config["optimizer"],
-        "training_contract": {
-            key: training_cfg.get(key) for key in
-            ("batch_size", "grad_accum", "warmup_steps", "grad_clip", "amp", "require_first_divergence_negative_policy", "constraint_curriculum", "adaptive_negative_pressure", "gradient_geometry")
-        },
-        "seed": seed,
-    }
+    resume_contract = build_resume_contract(config, dataset_audit, args.data_dir)
     start_step = 0
     if args.resume:
         state = load_checkpoint(
