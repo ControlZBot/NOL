@@ -426,6 +426,9 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 group["lr"] = lr
             optimizer.zero_grad(set_to_none=True)
             losses = []
+            forbidden_masses = []
+            maximum_forbidden_masses = []
+            active_fractions = []
             for tokens, ids, mask in micro_batches:
                 tokens, ids, mask = tokens.to(device), ids.to(device), mask.to(device)
                 with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=amp):
@@ -438,7 +441,33 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                     raise FloatingPointError(f"non-finite sparse negative loss at step {step}")
                 scaler.scale(loss).backward()
                 losses.append(float(stats.loss.detach()))
+                forbidden_masses.append(float(stats.negative_mass.detach()))
+                maximum_forbidden_masses.append(float(stats.max_negative_mass.detach()))
+                active_fractions.append(float(stats.active_fraction.detach()))
             scaler.unscale_(optimizer)
+            # Record where the learning signal is flowing before global clipping.
+            gradient_groups = {
+                "embedding": lambda name: name.startswith("token_embedding."),
+                "local_field": lambda name: ".local_field." in name,
+                "prefix_memory": lambda name: ".memory." in name,
+                "inhibitory_stream": lambda name: ".inhibitory." in name,
+                "unified_constraint_field": lambda name: ".constraint_field." in name,
+                "field_projection": lambda name: ".field_projection." in name or ".field_output." in name,
+                "feed_forward": lambda name: any(part in name for part in (".ff_gate.", ".ff_value.", ".ff_output.")),
+                "normalization": lambda name: "norm." in name,
+            }
+            group_squared_norms = {name: 0.0 for name in gradient_groups}
+            for parameter_name, parameter in model.named_parameters():
+                if parameter.grad is None:
+                    continue
+                for group_name, matches in gradient_groups.items():
+                    if matches(parameter_name):
+                        group_squared_norms[group_name] += float(
+                            parameter.grad.detach().float().square().sum()
+                        )
+            group_gradient_norms = {
+                name: math.sqrt(value) for name, value in group_squared_norms.items()
+            }
             grad_norm = torch.nn.utils.clip_grad_norm_(
                 model.parameters(), grad_clip
             )
@@ -469,6 +498,10 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 "learning_rate": lr,
                 "loss": mean_loss_value,
                 "gradient_norm": grad_norm_value,
+                "gradient_group_norms": group_gradient_norms,
+                "mean_forbidden_mass": sum(forbidden_masses) / len(forbidden_masses),
+                "max_forbidden_mass": max(maximum_forbidden_masses),
+                "active_fraction_over_budget": sum(active_fractions) / len(active_fractions),
                 "amp_scale": scaler_scale_after,
                 "optimizer_update_applied": update_applied,
                 "device": str(device),
