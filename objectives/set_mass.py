@@ -1,9 +1,9 @@
 """Aggregate negative-set mass objective.
 
-The general objective accepts a boolean class-membership mask. The current
-NOL-100 dataset stores one corrupted byte ID per marked position, so the
-training adapter below constructs singleton sets. It is therefore an
-integration/compatibility path, not yet a multi-negative-per-context test.
+The dense form accepts a boolean class-membership mask. The natural-language
+NOL-100 adapter constructs singleton sets from its current byte-corruption
+dataset. The procedural sparse adapter supports multiple explicitly forbidden
+IDs per context and validates them in its separate dataset pipeline.
 """
 from __future__ import annotations
 
