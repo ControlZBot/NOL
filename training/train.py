@@ -393,6 +393,13 @@ def main():
                 "val_id_local_rms": "",
                 "val_id_memory_rms": "",
                 "val_id_inhibition_rms": "",
+                "val_id_constraint_activity_rms": "",
+                "val_id_conflict_mean": "",
+                "val_id_propagation_rms": "",
+                "val_id_resonance_rms": "",
+                "val_id_consolidated_rms": "",
+                "val_id_competition_entropy": "",
+                "val_id_constraint_delta_rms": "",
                 "gradient_geometry_mean_cosine": geometry_metrics.get("gradient_geometry_mean_cosine", ""),
                 "gradient_geometry_groups": geometry_metrics.get("gradient_geometry_groups", ""),
             }
@@ -408,6 +415,13 @@ def main():
                 row["val_id_local_rms"] = id_metrics.get("mean_layer_local_rms", "")
                 row["val_id_memory_rms"] = id_metrics.get("mean_layer_memory_rms", "")
                 row["val_id_inhibition_rms"] = id_metrics.get("mean_layer_inhibition_rms", "")
+                row["val_id_constraint_activity_rms"] = id_metrics.get("mean_layer_constraint_activity_rms", "")
+                row["val_id_conflict_mean"] = id_metrics.get("mean_layer_conflict_mean", "")
+                row["val_id_propagation_rms"] = id_metrics.get("mean_layer_propagation_rms", "")
+                row["val_id_resonance_rms"] = id_metrics.get("mean_layer_resonance_rms", "")
+                row["val_id_consolidated_rms"] = id_metrics.get("mean_layer_consolidated_rms", "")
+                row["val_id_competition_entropy"] = id_metrics.get("mean_layer_competition_entropy", "")
+                row["val_id_constraint_delta_rms"] = id_metrics.get("mean_layer_constraint_delta_rms", "")
                 model.train()
                 print(f"\nvalidation step={step}: in_distribution={id_metrics} out_of_distribution={ood_metrics}")
 
