@@ -113,5 +113,11 @@ def test_log_odds_keeps_gradient_on_saturated_254_to_2_forbidden_set():
     assert torch.all(odds_logits.grad[..., -2:] < 0)
 
     with torch.no_grad():
+        before_loss = negative_set_log_odds_loss(
+            odds_logits.detach(), mask, mass_budget=0.01
+        ).loss
         updated = odds_logits - odds_logits.grad
-    assert updated.softmax(-1)[..., :-2].sum() < odds_logits.detach().softmax(-1)[..., :-2].sum()
+        after_loss = negative_set_log_odds_loss(
+            updated, mask, mass_budget=0.01
+        ).loss
+    assert after_loss < before_loss
