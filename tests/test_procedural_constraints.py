@@ -58,3 +58,13 @@ def test_transition_rules_reject_invalid_alphabets_and_steps():
         TransitionRules(12.5, (1, 3))
     with pytest.raises(ValueError, match="step_sizes must contain integers"):
         TransitionRules(12, (1.5, 3))
+
+
+def test_heldout_rules_recombine_seen_rule_grammar_without_new_operators():
+    tasks = generate_tasks(seed=23, per_rule=2)
+    train_rules = {task.rules for task in tasks["train"]}
+    heldout_rules = {task.rules for task in tasks["held_out_test"]}
+    assert heldout_rules.isdisjoint(train_rules)
+    assert all(rule.require_even_source_for_step is None for rule in train_rules)
+    assert all(rule.require_even_source_for_step is None for rule in heldout_rules)
+    assert {rule.state_count for rule in heldout_rules} == {16}
