@@ -46,6 +46,7 @@ training:
   gradient_geometry:
     enabled: true
     chunks: 16
+    interval: 25
   adaptive_negative_pressure:
     enabled: true
     min_weight: 0.5
