@@ -218,6 +218,13 @@ def test_dataset_audit_checks_manifest_arrays_and_document_separation(tmp_path):
     assert report["splits"]["train"]["samples"] == 6
     assert report["splits"]["validation_ood"]["families"].keys() <= {"shuffle", "reverse"}
 
+    # Declared non-zero counts for an absent family must not pass the audit.
+    manifest["splits"]["train"]["family_counts"]["shuffle"] = 1
+    (out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    import pytest
+    with pytest.raises(ValueError, match="family count mismatch"):
+        audit_dataset(out, min_source_documents=30)
+
 
 def test_dataset_audit_rejects_document_leakage(tmp_path):
     from data.audit import audit_dataset

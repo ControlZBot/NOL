@@ -62,6 +62,22 @@ The training input consists of corrupted byte sequences and aligned negative mas
 
 A byte-level change is not necessarily an invalid continuation in every context. These corruption operations create controlled negative examples, but they do not establish semantic invalidity on their own. The quality and context-dependence of negative labels are therefore important parts of the research.
 
+## Research subsystems
+
+### Procedural constraint experiments
+
+`data/procedural_constraints.py` generates finite-state transition tasks with explicit rules and multiple forbidden next-state symbols. The procedural trainer validates the rule metadata and checks every marked negative against the declared transition rule before optimization. Evaluator-only solution paths are stored separately from optimizer-side arrays and metadata.
+
+The procedural objective suppresses probability mass assigned to forbidden states. It does not reward a legal transition, require the output to stay inside the task alphabet, or teach a path to the goal. The evaluator therefore reports forbidden-state mass, legal-state mass, and probability mass outside the task alphabet separately. Low forbidden mass alone is not evidence of task-solving ability.
+
+### Neural Activation Pathway Search
+
+The NAPS prototype evolves latent activation states through a bounded number of recurrent steps and candidate branches. When attached to NCFN, it reuses an existing constraint-field layer rather than creating a second copy of its weights. Current diagnostics describe activation trajectories; learned ranking, pruning, merging, answer decoding, independent verification, and end-to-end training integration remain future work.
+
+### Experience memory
+
+`training/experience_memory.py` provides append-only SQLite-WAL storage for provenance-bearing episodic records, with scope, verification status, optional embeddings, and deterministic record IDs. It is external runtime infrastructure, not a neural memory layer or optimizer objective. A worker coordinator and automatic embedding generation are not implemented.
+
 ## Model evaluation
 
 Evaluation focuses on the behavior implied by the negative-only objective and the NCFN architecture. Relevant measurements include:

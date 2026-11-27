@@ -5,6 +5,7 @@ Transformer blocks. It combines multi-scale causal filters, prefix associative
 memory, an explicitly subtractive inhibitory stream, and gated field mixing.
 """
 from dataclasses import dataclass
+import math
 from typing import Tuple
 
 import torch
@@ -42,9 +43,15 @@ class ModelConfig:
             raise ValueError("dim must be >=16 and n_layers >=1")
         if self.ffn_mult < 1:
             raise ValueError("ffn_mult must be >=1")
-        self.local_kernels = tuple(self.local_kernels)
+        self.local_kernels = tuple(int(k) for k in self.local_kernels)
         if not self.local_kernels or any(k < 3 or k % 2 == 0 for k in self.local_kernels):
             raise ValueError("local_kernels must be non-empty odd integers >=3")
+        if tuple(sorted(set(self.local_kernels))) != self.local_kernels:
+            raise ValueError("local_kernels must be strictly increasing")
+        if not math.isfinite(float(self.memory_eps)) or float(self.memory_eps) <= 0:
+            raise ValueError("memory_eps must be finite and positive")
+        if not math.isfinite(float(self.dropout)) or not 0.0 <= float(self.dropout) < 1.0:
+            raise ValueError("dropout must be finite and in [0, 1)")
         if self.max_seq_len < 2:
             raise ValueError("max_seq_len must be >=2")
 
@@ -235,6 +242,94 @@ class NOLFieldNetwork(nn.Module):
                 x = layer(x)
         return self.final_norm(x)
 
+    def forward_activation_trace(self, input_ids: torch.Tensor) -> torch.Tensor:
+        """Return actual layer activations as [layers+1, batch, time, dim].
+
+        Index zero is the embedding state; each following index is the output
+        of one NCFN layer. This is an inspection interface, not a training
+        target. It preserves the model's causal computation.
+        """
+        if input_ids.ndim != 2 or input_ids.shape[1] > self.cfg.max_seq_len:
+            raise ValueError("input_ids must be [batch, sequence] within max_seq_len")
+        states = [self.token_embedding(input_ids)]
+        x = states[0]
+        for layer in self.layers:
+            x = layer(x)
+            states.append(x)
+        states[-1] = self.final_norm(states[-1])
+        return torch.stack(states, dim=0)
+
+    def make_naps(self, layer_index: int = -1, *, steps: int = 3, branches: int = 2):
+        """Create NAPS bound to an existing NCFN layer's exact parameters.
+
+        NAPS is kept outside the model's registered module tree until its
+        matched-compute evaluation gate passes. The selected layer remains
+        owned by this model and its optimizer/checkpoint.
+        """
+        from architecture.naps import NAPSConfig, NAPSPathwaySearch
+        if not -self.cfg.n_layers <= layer_index < self.cfg.n_layers:
+            raise ValueError("layer_index is outside the NCFN layer range")
+        naps = NAPSPathwaySearch(
+            NAPSConfig(dim=self.cfg.dim, steps=steps, branches=branches),
+            shared_transition=self.layers[layer_index],
+        )
+        # NAPS is intentionally not registered under the NCFN, so explicitly
+        # place its branch parameters beside the owning model's parameters.
+        reference = self.token_embedding.weight
+        return naps.to(device=reference.device, dtype=reference.dtype)
+
+    @torch.no_grad()
+    def inspect_feature_intervention(
+        self, input_ids: torch.Tensor, *, layer_index: int,
+        feature_indices: list[int], scale: float = 0.0,
+    ) -> dict:
+        """Measure downstream effect of intervening on selected latent channels.
+
+        This is a causal ablation diagnostic, not proof that a channel has a
+        human-interpretable meaning. It changes activations at one layer and
+        measures the resulting downstream feature/logit differences.
+        """
+        if not 0.0 <= scale <= 1.0:
+            raise ValueError("scale must be in [0, 1]")
+        if not feature_indices or any(i < 0 or i >= self.cfg.dim for i in feature_indices):
+            raise ValueError("feature_indices must be non-empty valid channel indices")
+        if not -self.cfg.n_layers <= layer_index < self.cfg.n_layers:
+            raise ValueError("layer_index is outside the NCFN layer range")
+        target = layer_index % self.cfg.n_layers
+        was_training = self.training
+        self.eval()
+        try:
+            x = self.token_embedding(input_ids)
+            for layer in self.layers:
+                x = layer(x)
+            baseline = self.final_norm(x)
+            baseline_logits = (
+                F.linear(baseline, self.token_embedding.weight[:self.cfg.output_vocab_size])
+                if self.readout is None else self.readout(baseline)
+            )
+
+            x = self.token_embedding(input_ids)
+            for index, layer in enumerate(self.layers):
+                x = layer(x)
+                if index == target:
+                    x = x.clone()
+                    x[..., feature_indices] *= scale
+            intervened = self.final_norm(x)
+            intervened_logits = torch.nn.functional.linear(
+                intervened, self.token_embedding.weight[:self.cfg.output_vocab_size]
+            ) if self.readout is None else self.readout(intervened)
+            return {
+                "layer_index": target,
+                "feature_indices": list(feature_indices),
+                "scale": float(scale),
+                "feature_delta_rms": float((intervened.float() - baseline.float()).square().mean().sqrt().cpu()),
+                "logit_delta_rms": float((intervened_logits.float() - baseline_logits.float()).square().mean().sqrt().cpu()),
+                "baseline_features": baseline.detach(),
+                "intervened_features": intervened.detach(),
+            }
+        finally:
+            self.train(was_training)
+
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
         features = self.forward_features(input_ids)
         if self.readout is None:
@@ -261,7 +356,13 @@ class NOLFieldNetwork(nn.Module):
         self.eval()
         try:
             baseline_features = self.forward_features(input_ids).float()
-            baseline_logits = self.forward(input_ids).float()
+            baseline_logits = (
+                F.linear(
+                    baseline_features,
+                    self.token_embedding.weight[:self.cfg.output_vocab_size].float(),
+                )
+                if self.readout is None else self.readout(baseline_features).float()
+            )
             baseline_log_probs = baseline_logits.log_softmax(dim=-1)
             rows = []
             for target_layer in range(self.cfg.n_layers):

@@ -1,0 +1,213 @@
+import json
+import numpy as np
+import pytest
+import torch
+
+from data.procedural_constraints import write_dataset
+from training.procedural import ProceduralNegativeDataset, evaluate_procedural, train_procedural
+
+
+def test_procedural_dataset_loads_sparse_multi_negative_batches(tmp_path):
+    manifest = write_dataset(tmp_path, seed=18, per_rule=2)
+    for split in ("train", "validation", "test"):
+        assert manifest["splits"][split]["samples"] == manifest["splits"][split]["tasks"]
+    dataset = ProceduralNegativeDataset(tmp_path, "train")
+    tokens, ids, mask = dataset[0]
+    assert tokens.ndim == 1
+    assert ids.ndim == 2 and ids.shape == mask.shape
+    assert ids.shape[0] == tokens.shape[0]
+    assert tokens[-1].item() == ord(';')
+    assert mask[-1].any() and not mask[:-1].any()
+    assert mask.dtype == torch.bool
+    assert mask.any()
+    assert int(mask.sum()) > 1
+
+
+def test_procedural_training_entry_runs_optimizer_validation_and_test(tmp_path, monkeypatch):
+    write_dataset(tmp_path / "data", seed=19, per_rule=2)
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text("""seed: 5
+objective:
+  name: negative_set_mass
+  mass_budget: 0.01
+model:
+  vocab_size: 257
+  output_vocab_size: 256
+  dim: 32
+  n_layers: 2
+  ffn_mult: 2
+  max_seq_len: 27
+  local_kernels: [3, 5, 9]
+  memory_eps: 1.0e-5
+  dropout: 0.0
+  tie_embeddings: true
+  checkpoint_layers: false
+  use_local_field: true
+  use_prefix_memory: true
+  use_inhibitory_stream: true
+optimizer:
+  lr: 0.0001
+  betas: [0.9, 0.95]
+  eps: 1.0e-8
+  weight_decay: 0.0
+training:
+  batch_size: 2
+  grad_accum: 1
+  warmup_steps: 1
+  max_steps: 2
+  eval_every: 1
+  save_every: 1
+  grad_clip: 1.0
+  amp: false
+  output_dir: """ + str(tmp_path / "run") + """
+""")
+    report = train_procedural(config_path, tmp_path / "data")
+    assert report["status"] == "completed"
+    assert report["steps"] == 2
+    assert report["test"]["explicit_negative_class_count"] > 0
+    assert (tmp_path / "run" / "checkpoint_final.pt").exists()
+    assert json.loads((tmp_path / "run" / "test_report.json").read_text())["evaluation_only"] is True
+
+    # Resume from the first optimizer checkpoint and require exact equality
+    # with the uninterrupted two-step run.
+    full_state = torch.load(
+        tmp_path / "run" / "checkpoint_final.pt", map_location="cpu", weights_only=False
+    )["model"]
+    resumed = train_procedural(
+        config_path, tmp_path / "data", resume=str(tmp_path / "run" / "checkpoint_0.pt")
+    )
+    resumed_state = torch.load(
+        tmp_path / "run" / "checkpoint_final.pt", map_location="cpu", weights_only=False
+    )["model"]
+    assert resumed["steps"] == 2
+    assert all(torch.equal(full_state[name], resumed_state[name]) for name in full_state)
+    metric_rows = [
+        json.loads(line) for line in (tmp_path / "run" / "metrics.jsonl").read_text().splitlines()
+    ]
+    assert [row["step"] for row in metric_rows] == [0, 1]
+
+
+def test_procedural_evaluation_reports_set_mass_not_individual_class_probability(tmp_path):
+    write_dataset(tmp_path, seed=20, per_rule=2)
+    dataset = ProceduralNegativeDataset(tmp_path, "test")
+    model = torch.nn.Identity()
+    # Evaluation requires a model producing vocab logits; exercise with a tiny stub.
+    class UniformModel(torch.nn.Module):
+        def forward(self, tokens):
+            return torch.zeros((*tokens.shape, 256), device=tokens.device)
+    model = UniformModel()
+    model.train()
+    metrics = evaluate_procedural(model, dataset, 2, torch.device("cpu"))
+    assert model.training is True
+    assert metrics["mean_forbidden_set_mass"] > 0.0
+    assert metrics["explicit_negative_class_count"] > metrics["negative_positions"]
+    assert metrics["mean_non_state_alphabet_mass"] > 0.0
+    accounted_mass = (
+        metrics["mean_forbidden_set_mass"]
+        + metrics["mean_legal_state_mass"]
+        + metrics["mean_non_state_alphabet_mass"]
+    )
+    assert accounted_mass == pytest.approx(1.0, abs=1e-6)
+
+
+def test_sparse_dataset_rejects_misaligned_labels(tmp_path):
+    write_dataset(tmp_path, seed=21, per_rule=2)
+    tokens = np.load(tmp_path / "tokens_train.npy")
+    ids = np.load(tmp_path / "negative_class_ids_train.npy")
+    masks = np.load(tmp_path / "negative_id_mask_train.npy")
+    np.save(tmp_path / "negative_id_mask_train.npy", masks[:, :-1])
+    with pytest.raises(ValueError, match="align"):
+        ProceduralNegativeDataset(tmp_path, "train")
+    np.save(tmp_path / "negative_id_mask_train.npy", masks)
+
+
+def test_procedural_dataset_rejects_a_label_that_violates_its_rule(tmp_path):
+    write_dataset(tmp_path, seed=22, per_rule=2)
+    ids = np.load(tmp_path / "negative_class_ids_train.npy")
+    masks = np.load(tmp_path / "negative_id_mask_train.npy")
+    # Replace one explicitly forbidden state with a legal transition at the same context.
+    metadata = [json.loads(line) for line in (tmp_path / "constraints_train.jsonl").read_text().splitlines()]
+    row = 0
+    legal = [ord("A") + state for state in range(12)
+             if state not in [value - ord("A") for value in metadata[row]["forbidden_next_byte_ids"]]]
+    ids[row, -1, 0] = legal[0]
+    metadata[row]["forbidden_next_byte_ids"] = sorted(
+        int(value) for value in ids[row, -1][masks[row, -1]]
+    )
+    (tmp_path / "constraints_train.jsonl").write_text(
+        "\n".join(json.dumps(item, sort_keys=True) for item in metadata) + "\n"
+    )
+    np.save(tmp_path / "negative_class_ids_train.npy", ids)
+    with pytest.raises(ValueError, match="forbidden set is incomplete"):
+        ProceduralNegativeDataset(tmp_path, "train")
+
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("state_count", 12.5),
+        ("step_sizes", [1.5, 3]),
+        ("require_even_source_for_step", 1.5),
+        ("source_state", 0.5),
+    ],
+)
+def test_procedural_dataset_rejects_fractional_rule_metadata(tmp_path, field, value):
+    write_dataset(tmp_path, seed=26, per_rule=2)
+    metadata_path = tmp_path / "constraints_train.jsonl"
+    metadata = [json.loads(line) for line in metadata_path.read_text().splitlines()]
+    if field == "source_state":
+        metadata[0][field] = value
+    else:
+        metadata[0]["rules"][field] = value
+    metadata_path.write_text(
+        "\n".join(json.dumps(item, sort_keys=True) for item in metadata) + "\n"
+    )
+    with pytest.raises(ValueError):
+        ProceduralNegativeDataset(tmp_path, "train")
+
+
+def test_procedural_dataset_rejects_out_of_range_source_state(tmp_path):
+    write_dataset(tmp_path, seed=23, per_rule=2)
+    metadata_path = tmp_path / "constraints_train.jsonl"
+    metadata = [json.loads(line) for line in metadata_path.read_text().splitlines()]
+    metadata[0]["source_state"] = 99
+    metadata_path.write_text(
+        "\n".join(json.dumps(item, sort_keys=True) for item in metadata) + "\n"
+    )
+    with pytest.raises(ValueError, match="source state outside"):
+        ProceduralNegativeDataset(tmp_path, "train")
+
+
+
+def test_procedural_dataset_rejects_context_rule_mismatch(tmp_path):
+    write_dataset(tmp_path, seed=24, per_rule=2)
+    metadata_path = tmp_path / "constraints_train.jsonl"
+    metadata = [json.loads(line) for line in metadata_path.read_text().splitlines()]
+    metadata[0]["source_state"] = (metadata[0]["source_state"] + 1) % 12
+    metadata_path.write_text(
+        "\n".join(json.dumps(item, sort_keys=True) for item in metadata) + "\n"
+    )
+    with pytest.raises(ValueError, match="context does not encode"):
+        ProceduralNegativeDataset(tmp_path, "train")
+
+
+
+def test_procedural_dataset_rejects_incomplete_forbidden_complement(tmp_path):
+    write_dataset(tmp_path, seed=25, per_rule=2)
+    metadata_path = tmp_path / "constraints_train.jsonl"
+    metadata = [json.loads(line) for line in metadata_path.read_text().splitlines()]
+    ids_path = tmp_path / "negative_class_ids_train.npy"
+    mask_path = tmp_path / "negative_id_mask_train.npy"
+    ids = np.load(ids_path)
+    mask = np.load(mask_path)
+    removed = metadata[0]["forbidden_next_byte_ids"].pop()
+    slot = int(np.flatnonzero(mask[0, -1] & (ids[0, -1] == removed))[0])
+    mask[0, -1, slot] = False
+    np.save(ids_path, ids)
+    np.save(mask_path, mask)
+    metadata_path.write_text(
+        "\n".join(json.dumps(item, sort_keys=True) for item in metadata) + "\n"
+    )
+    with pytest.raises(ValueError, match="forbidden set is incomplete"):
+        ProceduralNegativeDataset(tmp_path, "train")

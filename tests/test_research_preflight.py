@@ -1,20 +1,26 @@
+from pathlib import Path
+
+import yaml
+
 from tools.research_preflight import assess_preflight, EXPECTED_TARGET_PARAMETERS
 
 
 def _fixtures():
-    config = {
-        "model": {"max_seq_len": 1024},
-        "training": {"grad_accum": 8, "min_source_documents": 30,
-                     "require_source_provenance": True, "require_cuda": True},
-    }
+    config_path = Path(__file__).resolve().parents[1] / "configs" / "nol100.yaml"
+    config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     dataset = {
         "status": "passed", "sequence_length": 1024,
         "source_document_count": 30, "source_provenance_reviewed": True,
+        "negative_position_policy": "first_divergence",
     }
     profile = {
         "parameters": EXPECTED_TARGET_PARAMETERS,
         "sequence_length": 1024,
         "gradient_accumulation": 8,
+        "microbatch_size": 1,
+        "effective_sequences_per_optimizer_step": 8,
+        "amp_enabled": True,
+        "objective": config["objective"],
         "config_sha256": "abc",
         "device_type": "cuda",
         "profile_steps": 5,
@@ -68,6 +74,27 @@ def test_research_preflight_rejects_missing_provenance_and_low_gradient():
     assert not report["checks"]["nonzero_profile_gradients"]
 
 
+
+def test_research_preflight_rejects_profile_schedule_or_objective_mismatch():
+    config, dataset, profile = _fixtures()
+    profile["microbatch_size"] = 2
+    report = assess_preflight(config, dataset, profile, "abc")
+    assert report["status"] == "NO_GO"
+    assert not report["checks"]["microbatch_size_match"]
+
+    config, dataset, profile = _fixtures()
+    profile["amp_enabled"] = False
+    report = assess_preflight(config, dataset, profile, "abc")
+    assert report["status"] == "NO_GO"
+    assert not report["checks"]["amp_setting_match"]
+
+    config, dataset, profile = _fixtures()
+    profile["objective"] = {"name": "unlikelihood"}
+    report = assess_preflight(config, dataset, profile, "abc")
+    assert report["status"] == "NO_GO"
+    assert not report["checks"]["objective_match"]
+
+
 def test_parameter_counter_matches_config_without_materializing_weights():
     from tools.research_preflight import configured_parameter_count
     config = {"model": {
@@ -98,3 +125,16 @@ def test_research_preflight_rejects_all_changed_policy_when_first_divergence_is_
     report = assess_preflight(config, dataset, profile, "abc")
     assert report["status"] == "NO_GO"
     assert not report["checks"]["first_divergence_negative_policy"]
+
+
+
+def test_research_preflight_honors_explicit_parameter_target(monkeypatch):
+    import tools.research_preflight as preflight
+    config, dataset, profile = _fixtures()
+    monkeypatch.setattr(preflight, "configured_parameter_count", lambda _: 123)
+    profile["parameters"] = 123
+    report = preflight.assess_preflight(
+        config, dataset, profile, "abc", expected_parameters=123
+    )
+    assert report["status"] == "GO"
+    assert report["target_parameters"] == 123

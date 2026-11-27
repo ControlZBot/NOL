@@ -7,12 +7,14 @@ on:
       - research/negative-provenance-v0.13
       - automation/kaggle-profile-runner
       - research/unified-constraint-architecture-v0.14
+      - research/unified-nol-ecosystem-v0.16
   pull_request:
     branches:
       - main
       - develop
       - research/negative-provenance-v0.13
       - automation/kaggle-profile-runner
+      - research/parallel-experience-system-v0.15
 
 concurrency:
   group: nol-software-checks-${{ github.ref }}
@@ -37,9 +39,15 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Run tests
         run: python -m pytest -q
+      - name: Generate procedural constraint smoke data
+        run: python -m data.procedural_constraints --output_dir /tmp/nol-procedural-smoke --per_rule 2
+      - name: Run procedural negative-only and NAPS CPU smoke
+        run: python tools/smoke_procedural_constraints.py --data_dir /tmp/nol-procedural-smoke --steps 2 --device cpu
       - name: Compile Python modules
         run: python -m compileall -q architecture objectives data training evaluation tools nol tests
       - name: Verify target architecture
         run: python tools/check_params.py --config configs/nol100.yaml
+      - name: Validate matched experiment matrix
+        run: python tools/validate_experiment_matrix.py
       - name: Validate Kaggle notebook
         run: python -c "import json; json.load(open('notebooks/kaggle_train.ipynb', encoding='utf-8')); print('Notebook JSON is valid')"

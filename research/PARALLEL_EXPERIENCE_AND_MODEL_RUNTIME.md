@@ -1,41 +1,28 @@
-# NOL v0.15 — Parallel Experience and Model-Level Capabilities
+# NOL v0.16 — Parallel Experience and Model Runtime
 
 ## Scope
 
-This proposal extends the v0.14 research line without replacing NCFN or changing its negative-only objective. It separates three systems that must not be conflated:
+This document describes runtime and research infrastructure for the unified NOL ecosystem. It supplements the architecture and research decisions in `research/NOL_UNIFIED_ECOSYSTEM_PLAN.md`.
+
+NOL has one shared neural core, training framework, data pipeline, checkpoint system, and inference runtime. Experiment profiles may enable or disable subsystems and objective terms, but they are configurations of one framework—not separate NOL-C/NOL-H model families.
+
+Three systems must remain distinct:
 
 1. **Parallel optimization:** multiple devices compute gradients for the same parameter set.
 2. **Parallel exploration:** independent workers investigate different tasks, hypotheses, puzzle branches, or constraint subsets.
 3. **Persistent experience memory:** workers publish provenance-bearing records that later workers can retrieve.
 
-The first is conventional distributed training infrastructure. The second and third are the more novel direction proposed here. They can be developed independently.
-
 ## 1. Parallel exploration architecture
 
-### Worker roles
-
-A coordinator dispatches independent work units to isolated workers. A work unit contains:
-- a task identifier and scope;
-- the current state and explicit constraints;
-- a bounded compute/time budget;
-- a unique worker/run identifier;
-- a required output schema.
+A coordinator dispatches independent work units to isolated workers. A work unit contains a task identifier and scope, current state and constraints, a bounded resource budget, a unique worker/run identifier, and a required output schema.
 
 Workers may explore different decompositions, search branches, or hypotheses concurrently. They do not directly overwrite shared model parameters.
 
-### Synchronization
+Workers publish records to an append-only experience store. The coordinator deduplicates records, checks provenance and scope, preserves verification status, and decides which records may be retrieved by later workers. Corrections create new linked records rather than silently rewriting history.
 
-Workers publish completed or intermediate records to an append-only experience store. The coordinator:
-- deduplicates records;
-- checks provenance and scope;
-- marks records as candidate, verified, refuted, or unverified;
-- decides which records may be retrieved by later workers.
+## 2. Experience memory
 
-This avoids asynchronous workers racing to mutate a shared model and producing stale or order-dependent optimizer updates.
-
-### Memory lifecycle
-
-An experience record stores:
+An experience record may store:
 - task key and scope;
 - compact description of the situation;
 - discovered relation, method, or partial result;
@@ -44,110 +31,60 @@ An experience record stores:
 - optional representation embedding;
 - tags and deterministic record ID.
 
-Records are immutable. Corrections create a new record linked by provenance rather than silently rewriting history. Unverified records must remain visibly unverified.
+Retrieval is advisory. The receiving worker must check whether assumptions and domain match the current problem. Distinguish an exact remembered answer from a reusable method and from a newly derived consequence.
 
-### Retrieval
+The initial SQLite-WAL implementation in `training/experience_memory.py` is external episodic storage, not learned neural memory and not yet a complete runtime integration.
 
-Retrieval first uses exact task/scope matches. When a compatible embedding is available, cosine similarity can rank related experiences. Retrieval is advisory: the worker must check whether the assumptions and domain match the current problem.
+Memory retrieval is runtime context only in the current first-model plan. It must not enter the optimizer as a positive target, reward, or hidden supervision signal. The current learning boundary is strict negative-only.
 
-The initial SQLite-WAL implementation in `training/experience_memory.py` supports concurrent process-safe writes, idempotency, scoped retrieval, optional embedding similarity, and explicit verification status. It is an external episodic store, not learned neural memory.
+## 3. NAPS integration
 
-### Learning boundary
+Neural Activation Pathway Search (NAPS) is a first-class research subsystem specified in `research/NOL_UNIFIED_ECOSYSTEM_PLAN.md`.
 
-Retrieval does not itself update NOL's weights. It supplies prior context to a worker. If a later research phase uses retrieved experiences to create optimizer targets or reward successful answers, that is a separate supervision channel and must be declared.
+At runtime, NAPS is intended to:
+- obtain an initial latent state from the neural core;
+- iteratively update it through a shared recurrent transition;
+- optionally maintain multiple candidate activation trajectories;
+- compare trajectories using declared signals and available task constraints;
+- reuse, merge, or prune states under explicit rules;
+- decode a candidate answer and independently verify it where possible.
 
-The negative-only baseline remains unchanged. This system can still investigate whether a model learns reusable constraint structure while external memory reduces repeated search.
+NAPS does not literally inspect source code or read weights as text. It explores the model's activation states. Recurrent stability is not proof of correctness, and multiple paths are not automatically better than one path at equal compute. The initial isolated prototype is in `architecture/naps.py`; it emits bounded trajectories but does not yet rank, prune, merge, decode, verify, or train pathways.
 
-## 2. Puzzle-solving and relational transfer
+There is no adaptive-thinking/difficulty-gated mode in the design. NOL's intended reasoning capabilities are available by default; resource budgets are engineering limits, not capability tiers.
 
-A puzzle task should be represented as:
-- state;
-- legal transitions;
-- explicit constraints;
-- current assumptions;
-- candidate deductions;
-- contradictions;
-- proof/provenance chain.
+## 4. Parallel optimization
 
-Parallel workers can explore different branches. The coordinator can merge deductions only when their assumptions are compatible. A deduction should carry its parent facts and rule, so an incorrect branch can be traced and discarded.
-
-Evaluation must distinguish:
-- retrieval of a previously solved puzzle;
-- transfer of a method to a structurally similar puzzle;
-- derivation of a new consequence;
-- generalization to a new domain or larger problem.
-
-The strongest evidence is successful transfer when surface symbols and exact answers are changed.
-
-## 3. Parallel optimization is a separate option
-
-If multiple accelerators are available, DistributedDataParallel (DDP) can synchronize gradients from different data shards. This accelerates optimization but does not mean the model is independently solving multiple tasks or accumulating experiences.
+DistributedDataParallel (DDP) can synchronize gradients from different data shards. This accelerates optimization but does not mean the model is independently solving multiple tasks or accumulating experiences.
 
 Recommended sequence:
 1. establish single-device correctness and profile;
 2. implement DDP with deterministic shard/sampler state;
-3. compare gradient equivalence against a single-device reference;
+3. compare distributed gradients against a single-device reference;
 4. only then combine DDP with parallel exploration workers.
 
 Do not use asynchronous parameter updates as the first implementation: stale gradients can make runs difficult to reproduce and diagnose.
 
-## 4. Finished-model capabilities — separate from NCFN architecture
+## 5. Model-level runtime capabilities
 
-These are inference/runtime capabilities, not new NCFN layers. They should be designed as a modular model runtime so NOL can remain a language model while behaving differently from a conventional one.
+These capabilities belong to the shared runtime and its interfaces, not necessarily to new NCFN layers:
+- NAPS recurrent activation exploration;
+- structured problem state and constraint context;
+- parallel exploration and task orchestration;
+- persistent episodic experience retrieval;
+- reusable method/skill records with verification;
+- optional external tool adapters for calculation, code, search, and symbolic verification;
+- provenance-aware evidence handling and uncertainty reporting.
 
-### A. Adaptive deliberation
+The model remains a language model. These mechanisms change how it processes and works through tasks; they do not replace language input/output or establish human-like cognition.
 
-Estimate task difficulty and uncertainty, then allocate more reasoning steps or compute to difficult tasks. Easy tasks should not incur the same cost as hard ones. The runtime must enforce a compute budget and stop condition.
+## 6. Relationship to learning objectives
 
-### B. Branching thought search
+Pure negative constraints generally underdetermine a unique answer: many outputs may avoid all known forbidden outcomes. Search, memory, and inference can reduce uncertainty without adding positive training targets, but they do not remove this limitation.
 
-Generate multiple candidate approaches, explore them independently, compare their constraint consistency, and merge only supported conclusions. This is a search procedure, not evidence that the model has an inner human-like thought process.
+The first-model training framework remains strictly negative-only. The unified framework may compare multiple explicitly declared negative-only objective families, including local forbidden-continuation penalties, unlikelihood, multi-negative set constraints, sequence-level forbidden-pattern constraints, relational constraint penalties, and NAPS trajectory-exclusion experiments. Each signal must be traceable to an explicitly forbidden outcome or violated constraint. Positive next-byte targets, positive cross-entropy, reward-based success signals, and hybrid objectives are outside the current NOL plan.
 
-### C. Persistent episodic memory
-
-Remember previous tasks, attempts, discoveries, and verified outcomes. Retrieve by task similarity and context. Keep raw episodes separate from consolidated reusable rules.
-
-### D. Semantic/relational memory
-
-Store entities, relations, assumptions, and derivation chains in a structured representation. Support symmetry, transitivity, equivalence, ordering, exclusion, and contradiction checks only where their formal assumptions are declared.
-
-### E. Self-checking and uncertainty
-
-Allow the model to identify missing assumptions, conflicting evidence, low-confidence deductions, and cases where it should abstain or request clarification. Confidence must be calibrated against held-out outcomes rather than treated as truth.
-
-### F. Dynamic tool use
-
-Select tools based on task needs: code execution, symbolic solvers, search, calculators, data inspection, or domain-specific tools. Tool results must be treated as evidence with provenance, not automatically trusted.
-
-### G. Task decomposition and orchestration
-
-Break a large task into subproblems, dispatch them to parallel workers, track dependencies, and combine results. Maintain a shared task graph and prevent duplicate work.
-
-### H. Internal workspace / world-state model
-
-Maintain a compact representation of the current problem state and update it after each action or observation. For puzzles this is a board/state; for research it is hypotheses, evidence, and unresolved questions.
-
-### I. Multiple operating modes
-
-Expose task modes such as direct response, deliberate reasoning, research, puzzle/search, coding, and interactive tool operation. Modes should change runtime policy and compute allocation, not secretly switch model weights.
-
-### J. Incremental skill acquisition
-
-When a verified method repeatedly succeeds, store it as a reusable procedure. Test it on changed inputs before promoting it from episode to skill. This is not equivalent to changing model weights; optional later distillation would be a separately evaluated learning phase.
-
-## 5. Relationship to positive learning
-
-Pure negative constraints generally underdetermine a unique answer: many outputs may avoid all known forbidden outcomes. Search, memory, and inference can reduce uncertainty without adding positive training targets, but they do not remove this information-theoretic limitation.
-
-A later system may use external success signals, preference judgments, or verified task outcomes. That would be a deliberate post-training or runtime selection stage, not something to hide inside the negative-only experiment.
-
-Keep two research tracks:
-- **NOL-N:** strictly negative-only parameter optimization.
-- **NOL-System:** NOL-N plus retrieval, search, tools, and explicit external verification.
-
-Compare them separately. A capable NOL-System would not, by itself, prove that negative-only optimization produced every capability.
-
-## 6. Required experiments
+## 7. Required experiments
 
 1. Memory retrieval precision: relevant vs misleading retrieved episodes.
 2. Duplicate-work reduction: repeated task families with and without memory.
@@ -158,18 +95,19 @@ Compare them separately. A capable NOL-System would not, by itself, prove that n
 7. Reproducibility: same seed, worker schedule, and memory snapshot.
 8. Ablation: no memory, exact-match memory, embedding retrieval, and verified-only retrieval.
 9. DDP equivalence: distributed gradients vs single-device reference.
-10. Strict-negative audit: confirm that memory retrieval does not silently enter the optimizer as positive supervision.
+10. Strict-negative audit: confirm memory retrieval does not silently enter the optimizer as positive supervision.
+11. NAPS matched-compute tests: feed-forward baseline, recurrent single path, and multiple paths.
 
-## 7. Known v0.14 gaps to close before training
+## 8. Known v0.14 gaps to close before training
 
 - The neural conflict score is a learned activation interaction, not a formal contradiction detector.
 - Neural propagation currently connects adjacent latent positions, not arbitrary graph edges.
 - The long-timescale field is a learned transform, not persistent cross-session memory.
-- Feature competition encourages specialization but does not prove disentangled representations.
+- Feature competition encourages specialization but does not prove semantic disentanglement.
 - The symbolic closure utility is a reference implementation, not a learned capability.
 - The held-out neural relational generalization benchmark still needs implementation.
 - Gradient geometry is a coarse diagnostic sketch and its history currently resets on resume.
 - The curriculum's rarity score is a sampling proxy, not semantic difficulty.
 - The current auxiliary field needs targeted tests for causal behavior, finite values, gradient flow, ablation behavior, and parameter-count accounting.
 
-No training should begin until these gaps are either fixed or explicitly accepted as limitations, the complete software suite passes, and the final data/provenance audit is complete.
+No training should begin until these gaps are fixed or explicitly accepted as limitations, the complete software suite passes, and the final data/provenance audit is complete.

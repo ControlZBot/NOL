@@ -66,6 +66,10 @@ def main():
     config = yaml.safe_load(config_bytes.decode("utf-8"))
     model_cfg = ModelConfig(**config["model"])
     train_cfg = config["training"]
+    profile_seed = int(config.get("seed", 1337))
+    torch.manual_seed(profile_seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(profile_seed)
     batch_size = int(train_cfg["batch_size"])
     seq_len = int(model_cfg.max_seq_len)
     if args.require_cuda and not torch.cuda.is_available():

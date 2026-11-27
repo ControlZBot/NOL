@@ -1,6 +1,7 @@
 """Strict negative-only NOL training entry point."""
 import argparse
 import csv
+import hashlib
 import json
 import random
 from pathlib import Path
@@ -9,7 +10,7 @@ import numpy as np
 import torch
 import yaml
 from torch.utils.data import Dataset, DataLoader
-from training.sampler import StatefulRandomSampler, ConstraintCurriculumSampler
+from training.sampler import StatefulRandomSampler, ConstraintCurriculumSampler, create_iterator_preserving_rng
 from training.gradient_geometry import GradientGeometryTracker
 from tqdm import tqdm
 
@@ -19,9 +20,56 @@ from objectives.negative import (masked_unlikelihood_loss, masked_log_probabilit
 from objectives.set_mass import indexed_negative_set_mass_loss
 from training.checkpoint import save_checkpoint, load_checkpoint
 from training.amp import make_grad_scaler
-from evaluation.smoke_eval import negative_probability
 from evaluation.diagnostics import field_diagnostics
 from data.audit import audit_dataset, sha256_file
+
+
+
+
+
+def compute_negative_rarity_difficulty(dataset, output_vocab_size: int, chunk_size: int = 8192):
+    """Compute per-row negative-byte rarity without materializing full memmaps."""
+    if chunk_size < 1:
+        raise ValueError("chunk_size must be positive")
+    row_count = len(dataset)
+    class_counts = np.zeros(output_vocab_size, dtype=np.int64)
+    total_marked = 0
+
+    # First pass builds global class frequencies using bounded temporary arrays.
+    for start in range(0, row_count, chunk_size):
+        end = min(row_count, start + chunk_size)
+        masks = np.asarray(dataset.masks[start:end], dtype=np.bool_)
+        tokens = np.asarray(dataset.tokens[start:end], dtype=np.uint16)
+        local_rows, positions = np.nonzero(masks)
+        marked_ids = tokens[local_rows, positions].astype(np.int64, copy=False)
+        if marked_ids.size and bool(((marked_ids < 0) | (marked_ids >= output_vocab_size)).any()):
+            raise ValueError("curriculum found a marked target outside the byte output vocabulary")
+        class_counts += np.bincount(marked_ids, minlength=output_vocab_size)
+        total_marked += int(marked_ids.size)
+
+    if total_marked == 0:
+        raise ValueError("curriculum cannot rank a dataset with no marked negative targets")
+
+    row_scores = np.zeros(row_count, dtype=np.float64)
+    row_counts = np.zeros(row_count, dtype=np.int64)
+
+    # Second pass converts each marked target's global frequency into a rarity score.
+    for start in range(0, row_count, chunk_size):
+        end = min(row_count, start + chunk_size)
+        masks = np.asarray(dataset.masks[start:end], dtype=np.bool_)
+        tokens = np.asarray(dataset.tokens[start:end], dtype=np.uint16)
+        local_rows, positions = np.nonzero(masks)
+        marked_ids = tokens[local_rows, positions].astype(np.int64, copy=False)
+        frequencies = (class_counts[marked_ids] + 1.0) / (total_marked + output_vocab_size)
+        rarity = -np.log(frequencies)
+        row_scores[start:end] = np.bincount(
+            local_rows, weights=rarity, minlength=end - start
+        )
+        row_counts[start:end] = np.bincount(local_rows, minlength=end - start)
+
+    difficulty = row_scores / np.maximum(row_counts, 1)
+    difficulty[row_counts == 0] = np.inf
+    return difficulty.tolist()
 
 
 class NegativeDataset(Dataset):
@@ -106,6 +154,11 @@ def main():
     config = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
     model_config = ModelConfig(**config["model"])
     training_cfg = config["training"]
+    if config.get("data", {}).get("format") == "procedural_sparse":
+        from training.procedural import train_procedural
+        report = train_procedural(args.config, args.data_dir, args.resume)
+        print(json.dumps({"procedural_training": report}, indent=2))
+        return
     minimum_documents = int(training_cfg.get("min_source_documents", 30))
     dataset_audit = audit_dataset(
         args.data_dir, min_source_documents=minimum_documents,
@@ -147,22 +200,11 @@ def main():
     curriculum_cfg = training_cfg.get("constraint_curriculum", {})
     if curriculum_cfg.get("enabled", False):
         # Rank samples by the average rarity of their explicitly marked negative
-        # byte IDs. This remains informative under first_divergence, where each
-        # sample generally has exactly one marked position.
-        masks_array = np.asarray(train_dataset.masks, dtype=np.bool_)
-        tokens_array = np.asarray(train_dataset.tokens, dtype=np.int64)
-        row_indices, position_indices = np.nonzero(masks_array)
-        marked_ids = tokens_array[row_indices, position_indices]
-        if marked_ids.size and bool(((marked_ids < 0) | (marked_ids >= model_config.output_vocab_size)).any()):
-            raise ValueError("curriculum found a marked target outside the byte output vocabulary")
-        counts = np.bincount(marked_ids, minlength=model_config.output_vocab_size)
-        frequencies = (counts[marked_ids] + 1.0) / (marked_ids.size + model_config.output_vocab_size)
-        rarity = -np.log(frequencies)
-        row_scores = np.bincount(row_indices, weights=rarity, minlength=len(train_dataset))
-        row_counts = np.bincount(row_indices, minlength=len(train_dataset))
-        difficulty_values = np.divide(row_scores, np.maximum(row_counts, 1))
-        difficulty_values[row_counts == 0] = np.inf
-        difficulty = difficulty_values.tolist()
+        # byte IDs. Process the memmaps in bounded chunks to avoid allocating
+        # multi-hundred-megabyte int64 copies of the full target dataset.
+        difficulty = compute_negative_rarity_difficulty(
+            train_dataset, model_config.output_vocab_size
+        )
         sampler = ConstraintCurriculumSampler(
             train_dataset, difficulty, generator=loader_generator,
             initial_fraction=curriculum_cfg.get("initial_fraction", 0.25),
@@ -226,7 +268,7 @@ def main():
     geometry_tracker = GradientGeometryTracker(geometry_cfg.get("chunks", 16)) if geometry_cfg.get("enabled", False) else None
     geometry_interval = max(1, int(geometry_cfg.get("interval", 25)))
 
-    dataset_audit_sha256 = __import__("hashlib").sha256(
+    dataset_audit_sha256 = hashlib.sha256(
         json.dumps(dataset_audit, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
     resume_contract = {
@@ -250,6 +292,14 @@ def main():
         )
         start_step = int(state["step"]) + 1
         print(f"resumed at step {start_step}")
+
+    max_steps = int(training_cfg["max_steps"])
+    if max_steps < 1:
+        raise ValueError("max_steps must be positive")
+    if start_step > max_steps:
+        raise ValueError(
+            f"checkpoint resumes at step {start_step}, beyond configured max_steps={max_steps}"
+        )
 
     output_dir = Path(training_cfg.get("output_dir", "runs/nol"))
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -280,11 +330,10 @@ def main():
         if new_log:
             writer.writeheader()
 
-        max_steps = int(training_cfg["max_steps"])
         accumulation = max(1, int(training_cfg.get("grad_accum", 1)))
         eval_every = int(training_cfg.get("eval_every", 200))
         save_every = int(training_cfg.get("save_every", 500))
-        iterator = iter(train_loader)
+        iterator = create_iterator_preserving_rng(train_loader)
         step = start_step
         progress = tqdm(total=max_steps, initial=start_step, desc="NOL negative-only")
         while step < max_steps:
@@ -295,7 +344,7 @@ def main():
                 except StopIteration:
                     if isinstance(sampler, ConstraintCurriculumSampler):
                         sampler.set_progress(step / max(1, int(training_cfg["max_steps"])))
-                    iterator = iter(train_loader)
+                    iterator = create_iterator_preserving_rng(train_loader)
                     batch = next(iterator)
                 if bool(batch[1][:, 1:].any()):
                     micro_batches.append(batch)

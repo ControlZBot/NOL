@@ -27,10 +27,19 @@ def test_memory_does_not_mix_scopes_or_claim_unverified_records(tmp_path):
         record_id="u", task_key="puzzle:1", content="unverified result",
         status="unverified", scope="puzzles",
     ))
+    memory.add(Experience(
+        record_id="c", task_key="puzzle:1", content="candidate result",
+        status="candidate", scope="puzzles",
+    ))
+    memory.add(Experience(
+        record_id="v", task_key="puzzle:1", content="verified result",
+        status="verified", scope="puzzles",
+    ))
     assert memory.retrieve("puzzle:1", scope="other") == []
-    assert memory.retrieve(
+    verified = memory.retrieve(
         "puzzle:1", scope="puzzles", include_unverified=False
-    ) == []
+    )
+    assert [item.experience.status for item in verified] == ["verified"]
 
 
 def test_memory_supports_concurrent_idempotent_writes(tmp_path):
@@ -65,3 +74,32 @@ def test_invalid_memory_records_are_rejected(tmp_path):
             record_id="bad", task_key="k", content="c",
             status="verified", confidence=1.5,
         ))
+
+
+
+def test_memory_rejects_reuse_of_record_id_with_different_content(tmp_path):
+    memory = ExperienceMemory(tmp_path / "memory.sqlite3")
+    original = Experience(
+        record_id="immutable", task_key="task", content="first record",
+        provenance="source-a",
+    )
+    conflicting = Experience(
+        record_id="immutable", task_key="task", content="different record",
+        provenance="source-b",
+    )
+    assert memory.add(original)
+    with pytest.raises(ValueError, match="different experience content"):
+        memory.add(conflicting)
+
+
+
+def test_cosine_similarity_handles_large_finite_embeddings():
+    similarity = ExperienceMemory._cosine((1e308, 1e308), (1e308, 0.0))
+    assert similarity == pytest.approx(2 ** -0.5)
+
+
+
+def test_memory_honors_configured_sqlite_busy_timeout(tmp_path):
+    memory = ExperienceMemory(tmp_path / "timeout.sqlite3", timeout=1.5)
+    with memory._connection() as db:
+        assert db.execute("PRAGMA busy_timeout").fetchone()[0] == 1500

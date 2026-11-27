@@ -23,7 +23,7 @@ def test_reviewed_data_smoke_profiles_target_and_runs_small_trainer():
         for cell in notebook["cells"]
         if cell.get("cell_type") == "code"
     )
-    assert "elif RUN_MODE == 'smoke':" in code
+    assert "elif RUN_MODE in ('smoke', 'smoke_unlikelihood'):" in code
     assert "'configs/nol100.yaml'" in code
     assert "'--require_cuda'" in code
     assert "'--require_source_provenance'" in code

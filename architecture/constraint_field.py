@@ -43,8 +43,14 @@ class UnifiedConstraintField(nn.Module):
         if not windows or any(int(w) < 1 for w in windows):
             raise ValueError("constraint windows must be positive")
         self.windows = tuple(int(w) for w in windows)
+        if tuple(sorted(set(self.windows))) != self.windows:
+            raise ValueError("constraint windows must be strictly increasing")
+        if int(groups) < 1:
+            raise ValueError("groups must be >= 1")
+        if bottleneck is not None and int(bottleneck) < 1:
+            raise ValueError("bottleneck must be >= 1 when provided")
         self.groups = int(groups)
-        self.field_dim = int(bottleneck or max(16, dim // 8))
+        self.field_dim = int(bottleneck if bottleneck is not None else max(16, dim // 8))
         self.norm = nn.LayerNorm(dim)
         self.encode = nn.Linear(dim, self.field_dim, bias=False)
         self.constraint = nn.Linear(self.field_dim, self.field_dim, bias=False)

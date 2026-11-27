@@ -36,3 +36,15 @@ def test_evaluation_is_read_only_and_restores_model_mode():
     assert model.training is True
     for name, value in model.state_dict().items():
         assert torch.equal(value, before[name])
+
+
+
+def test_field_diagnostics_uses_gram_spectrum_and_restores_model_mode():
+    from evaluation.diagnostics import field_diagnostics
+    model = NOLFieldNetwork(ModelConfig(dim=32, n_layers=1, max_seq_len=8,
+                                       local_kernels=(3, 5, 9)))
+    model.train()
+    tokens = torch.tensor([[256, 1, 2, 3, 4]])
+    report = field_diagnostics(model, tokens, max_vectors=4)
+    assert model.training is True
+    assert 0.0 <= report["effective_rank_fraction"] <= 1.0
