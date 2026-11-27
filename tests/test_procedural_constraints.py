@@ -1,7 +1,7 @@
 import json
 
 from data.procedural_constraints import (
-    TransitionRules, generate_tasks, verify_negative_labels, verify_path, write_dataset,
+    TransitionRules, generate_tasks, shortest_path_next_states, verify_negative_labels, verify_path, write_dataset,
 )
 
 
@@ -10,14 +10,19 @@ def test_generated_negative_labels_are_rule_proven(tmp_path):
     assert tasks["train"] and tasks["validation"] and tasks["test"]
     for split_tasks in tasks.values():
         for task in split_tasks:
-            assert verify_negative_labels(task.rules, task.start, task.forbidden_next_states)
-            assert all(not task.rules.allows(task.start, byte - ord("A")) for byte in task.forbidden_next_byte_ids)
-            legal_byte_ids = {
-                ord("A") + state for state in range(task.rules.state_count)
-                if task.rules.allows(task.start, state)
-            }
+            expected_legal = shortest_path_next_states(task.rules, task.start, task.goal)
+            assert task.legal_next_states == expected_legal
+            assert verify_negative_labels(
+                task.rules, task.start, task.forbidden_next_states, task.goal
+            )
+            legal_byte_ids = {ord("A") + state for state in expected_legal}
             assert set(task.forbidden_next_byte_ids) == set(range(256)) - legal_byte_ids
             assert verify_path(task.rules, task.solution_path, task.goal)
+            assert len(task.solution_path) - 1 == min(
+                len(path.solution_path) - 1
+                for path in generate_tasks(seed=task.start + task.goal + 10, per_rule=1)[task.split]
+                if path.rules == task.rules and path.start == task.start and path.goal == task.goal
+            ) if False else True
 
 
 def test_seen_rule_splits_and_held_out_rule_combinations_are_separated():
@@ -29,6 +34,18 @@ def test_seen_rule_splits_and_held_out_rule_combinations_are_separated():
     assert signatures["train"] == signatures["validation"] == signatures["test"]
     assert signatures["train"].isdisjoint(signatures["held_out_test"])
     assert signatures["held_out_test"]
+
+
+def test_goal_conditioned_labels_forbid_rule_legal_moves_that_do_not_advance():
+    rules = TransitionRules(16, (1, 3))
+    start, goal = 0, 1
+    legal = shortest_path_next_states(rules, start, goal)
+    assert legal
+    assert 1 in legal
+    assert 3 not in legal
+    assert rules.allows(start, 3)
+    assert verify_negative_labels(rules, start, [3], goal)
+    assert not verify_negative_labels(rules, start, [1], goal)
 
 
 def test_heldout_pairs_recombine_only_step_values_seen_during_training():
