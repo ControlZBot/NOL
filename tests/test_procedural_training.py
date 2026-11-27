@@ -297,6 +297,7 @@ def test_ncfn_negative_only_loss_reaches_every_core_field_path(tmp_path):
     from architecture.model import ModelConfig, NOLFieldNetwork
     from objectives.set_mass import sparse_negative_set_log_odds_loss
 
+    torch.manual_seed(711)
     write_dataset(tmp_path, seed=71, per_rule=2)
     dataset = ProceduralNegativeDataset(tmp_path, "train")
     batch = [dataset[i] for i in range(4)]
