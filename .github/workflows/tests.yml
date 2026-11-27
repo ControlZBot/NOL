@@ -7,12 +7,14 @@ on:
       - research/negative-provenance-v0.13
       - automation/kaggle-profile-runner
       - research/unified-constraint-architecture-v0.14
+      - research/unified-nol-ecosystem-v0.16
   pull_request:
     branches:
       - main
       - develop
       - research/negative-provenance-v0.13
       - automation/kaggle-profile-runner
+      - research/parallel-experience-system-v0.15
 
 concurrency:
   group: nol-software-checks-${{ github.ref }}
