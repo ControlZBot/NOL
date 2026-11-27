@@ -18,11 +18,8 @@ def test_generated_negative_labels_are_rule_proven(tmp_path):
             legal_byte_ids = {ord("A") + state for state in expected_legal}
             assert set(task.forbidden_next_byte_ids) == set(range(256)) - legal_byte_ids
             assert verify_path(task.rules, task.solution_path, task.goal)
-            assert len(task.solution_path) - 1 == min(
-                len(path.solution_path) - 1
-                for path in generate_tasks(seed=task.start + task.goal + 10, per_rule=1)[task.split]
-                if path.rules == task.rules and path.start == task.start and path.goal == task.goal
-            ) if False else True
+            assert len(task.solution_path) >= 2
+            assert task.solution_path[1] in expected_legal
 
 
 def test_seen_rule_splits_and_held_out_rule_combinations_are_separated():
