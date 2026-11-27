@@ -37,3 +37,10 @@ The held-out-rule split is a harder secondary test, not the only pass/fail crite
 This remains a synthetic local next-state legality experiment. It is not pathfinding, language training, or evidence of general reasoning. The objective remains strict negative-only: no positive next-byte targets, cross-entropy, positive rewards, or answer-path supervision are introduced.
 
 No full language-model training is authorized by this experiment. A successful finite-state result would justify further investigation, not establish that negative-only learning can learn natural language.
+
+
+## Runner integrity safeguard
+
+The first automated attempt at this corrected experiment still mounted the previous Kaggle source version: the CLI had only reported that a new dataset version was being created when the notebook was submitted. The run therefore used the old 100-step configuration and old split design, and its result is not evidence about this branch.
+
+The runner now waits for `kaggle datasets status --format json` to report the dataset version as ready before submitting the kernel. The source archive also contains `BUILD_INFO.json` with the exact Git commit SHA, and the notebook refuses to train unless that SHA matches the value injected by the GitHub workflow. This prevents a stale source mount from silently producing another misleading experiment.
