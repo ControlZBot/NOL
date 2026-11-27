@@ -158,7 +158,7 @@ def test_procedural_dataset_rejects_fractional_rule_metadata(tmp_path, field, va
     else:
         metadata[0]["rules"][field] = value
     metadata_path.write_text(
-        "\\n".join(json.dumps(item, sort_keys=True) for item in metadata) + "\\n"
+        "\n".join(json.dumps(item, sort_keys=True) for item in metadata) + "\n"
     )
     with pytest.raises(ValueError):
         ProceduralNegativeDataset(tmp_path, "train")
