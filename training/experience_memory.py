@@ -133,11 +133,18 @@ class ExperienceMemory:
     def _cosine(left, right):
         if len(left) != len(right):
             return None
-        left_norm = math.sqrt(sum(x * x for x in left))
-        right_norm = math.sqrt(sum(x * x for x in right))
-        if left_norm == 0.0 or right_norm == 0.0:
+        # Scale before squaring so finite but very large embeddings cannot
+        # overflow their norms and produce NaN similarities.
+        left_scale = max(abs(value) for value in left)
+        right_scale = max(abs(value) for value in right)
+        if left_scale == 0.0 or right_scale == 0.0:
             return 0.0
-        return sum(a * b for a, b in zip(left, right)) / (left_norm * right_norm)
+        left_unit = tuple(value / left_scale for value in left)
+        right_unit = tuple(value / right_scale for value in right)
+        left_norm = math.sqrt(sum(value * value for value in left_unit))
+        right_norm = math.sqrt(sum(value * value for value in right_unit))
+        similarity = sum(a * b for a, b in zip(left_unit, right_unit)) / (left_norm * right_norm)
+        return max(-1.0, min(1.0, similarity))
 
     def retrieve(
         self, task_key: str, *, embedding: Optional[Iterable[float]] = None,
