@@ -1,0 +1,92 @@
+"""Aggregate negative-set mass objective.
+
+The general objective accepts a boolean class-membership mask. The current
+NOL-100 dataset stores one corrupted byte ID per marked position, so the
+training adapter below constructs singleton sets. It is therefore an
+integration/compatibility path, not yet a multi-negative-per-context test.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+import torch
+import torch.nn.functional as F
+
+
+@dataclass(frozen=True)
+class NegativeSetStats:
+    loss: torch.Tensor
+    negative_mass: torch.Tensor
+    max_negative_mass: torch.Tensor
+    active_fraction: torch.Tensor
+    valid_positions: torch.Tensor
+
+
+def negative_set_mass_loss(
+    logits: torch.Tensor,
+    negative_class_mask: torch.Tensor,
+    *,
+    mass_budget: float = 0.01,
+    reduction: str = "mean",
+) -> NegativeSetStats:
+    """Penalize total probability assigned to marked negative classes only."""
+    if logits.shape != negative_class_mask.shape:
+        raise ValueError("logits and negative_class_mask must have identical shapes")
+    if negative_class_mask.dtype != torch.bool:
+        raise TypeError("negative_class_mask must have dtype torch.bool")
+    if not math.isfinite(float(mass_budget)) or not 0.0 < float(mass_budget) < 1.0:
+        raise ValueError("mass_budget must be finite and strictly between 0 and 1")
+    if reduction not in {"mean", "sum", "none"}:
+        raise ValueError("reduction must be 'mean', 'sum', or 'none'")
+
+    log_probs = F.log_softmax(logits.float(), dim=-1)
+    has_negative = negative_class_mask.any(dim=-1)
+    selected = log_probs.masked_fill(~negative_class_mask, -torch.inf)
+    # Avoid logsumexp([-inf, ...]) for empty rows; those rows are excluded.
+    safe_selected = torch.where(has_negative.unsqueeze(-1), selected, torch.zeros_like(selected))
+    log_mass = torch.logsumexp(safe_selected, dim=-1)
+    per_position = F.relu(log_mass - math.log(float(mass_budget)))
+    per_position = torch.where(has_negative, per_position, torch.zeros_like(per_position))
+    valid = per_position[has_negative]
+
+    if valid.numel() == 0:
+        loss = logits.sum() * 0.0
+        mass = torch.zeros((), device=logits.device)
+        max_mass = torch.zeros((), device=logits.device)
+        active = torch.zeros((), device=logits.device)
+    else:
+        if reduction == "mean":
+            loss = valid.mean()
+        elif reduction == "sum":
+            loss = valid.sum()
+        else:
+            loss = per_position
+        masses = log_mass[has_negative].exp()
+        mass = masses.mean()
+        max_mass = masses.max()
+        active = (valid > 0).float().mean()
+    return NegativeSetStats(loss, mass, max_mass, active, has_negative.sum())
+
+
+def indexed_negative_set_mass_loss(
+    logits: torch.Tensor,
+    negative_targets: torch.Tensor,
+    negative_positions: torch.Tensor,
+    *,
+    mass_budget: float = 0.5 / 256,
+) -> NegativeSetStats:
+    """Adapter for singleton negative IDs; default matches the 256-byte margin."""
+    if logits.shape[:-1] != negative_targets.shape or negative_targets.shape != negative_positions.shape:
+        raise ValueError("logits, targets, and negative_positions have incompatible shapes")
+    if negative_positions.dtype != torch.bool:
+        raise TypeError("negative_positions must have dtype torch.bool")
+    targets = negative_targets.to(device=logits.device, dtype=torch.long)
+    positions = negative_positions.to(device=logits.device)
+    if positions.any():
+        selected_targets = targets[positions]
+        if bool(((selected_targets < 0) | (selected_targets >= logits.shape[-1])).any()):
+            raise ValueError("a marked negative target is outside the output vocabulary")
+    class_mask = torch.zeros_like(logits, dtype=torch.bool)
+    if positions.any():
+        class_mask[positions] = F.one_hot(targets[positions], num_classes=logits.shape[-1]).bool()
+    return negative_set_mass_loss(logits, class_mask, mass_budget=mass_budget)

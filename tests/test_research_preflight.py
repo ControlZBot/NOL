@@ -1,0 +1,81 @@
+from tools.research_preflight import assess_preflight, EXPECTED_TARGET_PARAMETERS
+
+
+def _fixtures():
+    config = {
+        "model": {"max_seq_len": 1024},
+        "training": {"grad_accum": 8, "min_source_documents": 30,
+                     "require_source_provenance": True, "require_cuda": True},
+    }
+    dataset = {
+        "status": "passed", "sequence_length": 1024,
+        "source_document_count": 30, "source_provenance_reviewed": True,
+    }
+    profile = {
+        "parameters": EXPECTED_TARGET_PARAMETERS,
+        "sequence_length": 1024,
+        "gradient_accumulation": 8,
+        "config_sha256": "abc",
+        "device_type": "cuda",
+        "profile_steps": 5,
+        "all_losses_finite": True,
+        "all_gradient_norms_finite": True,
+        "all_steps_had_nonzero_gradient": True,
+        "total_cuda_memory_gib": 16.0,
+        "peak_cuda_reserved_gib": 8.0,
+        "free_cuda_memory_after_profile_gib": 4.0,
+        "device": "cuda:0",
+        "mean_optimizer_step_seconds": 2.0,
+    }
+    return config, dataset, profile
+
+
+def test_research_preflight_goes_only_with_matching_target_gpu_profile():
+    config, dataset, profile = _fixtures()
+    report = assess_preflight(config, dataset, profile, "abc")
+    assert report["status"] == "GO"
+    assert report["passed_checks"] == report["total_checks"]
+    assert report["estimated_training_hours"] == 2.0 * 10000 / 3600
+
+
+def test_research_preflight_rejects_cpu_or_stale_profile():
+    config, dataset, profile = _fixtures()
+    profile["device_type"] = "cpu"
+    profile["config_sha256"] = "stale"
+    report = assess_preflight(config, dataset, profile, "abc")
+    assert report["status"] == "NO_GO"
+    assert not report["checks"]["actual_cuda_profile"]
+    assert not report["checks"]["profile_config_matches"]
+
+
+def test_research_preflight_rejects_missing_provenance_and_low_gradient():
+    config, dataset, profile = _fixtures()
+    dataset["source_provenance_reviewed"] = False
+    profile["all_steps_had_nonzero_gradient"] = False
+    report = assess_preflight(config, dataset, profile, "abc")
+    assert report["status"] == "NO_GO"
+    assert not report["checks"]["reviewed_source_provenance"]
+    assert not report["checks"]["nonzero_profile_gradients"]
+
+
+def test_parameter_counter_matches_config_without_materializing_weights():
+    from tools.research_preflight import configured_parameter_count
+    config = {"model": {
+        "vocab_size": 257, "output_vocab_size": 256, "dim": 32,
+        "n_layers": 1, "ffn_mult": 2, "max_seq_len": 32,
+        "local_kernels": [3, 5, 9], "tie_embeddings": True,
+    }}
+    count = configured_parameter_count(config)
+    assert isinstance(count, int) and count > 0
+
+
+def test_research_preflight_rejects_small_config_even_if_profile_claims_target_count():
+    config, dataset, profile = _fixtures()
+    config["model"].update({"vocab_size": 257, "output_vocab_size": 256, "dim": 32,
+                            "n_layers": 1, "ffn_mult": 2, "local_kernels": [3, 5, 9],
+                            "tie_embeddings": True})
+    # Spoofing the report's parameter field must not bypass the fixed target gate.
+    profile["parameters"] = EXPECTED_TARGET_PARAMETERS
+    report = assess_preflight(config, dataset, profile, "abc")
+    assert report["status"] == "NO_GO"
+    assert not report["checks"]["configured_target_parameter_count"]

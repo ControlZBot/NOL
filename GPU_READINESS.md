@@ -1,0 +1,26 @@
+# GPU-first training readiness
+
+## Priority
+
+Kaggle CUDA GPU is the primary NOL-100 training route. The current trainer uses one CUDA GPU per run (multi-GPU DDP is not implemented yet) because GPU sessions are generally more accessible than queued TPU sessions. TPU v5e-8 remains a secondary acceleration route and must not block GPU work.
+
+## GPU release gate
+
+1. Enable a Kaggle GPU and verify `torch.cuda.is_available()` and the actual device name.
+2. Run the exact 99,761,664-parameter target profile for at least five optimizer steps with the configured gradient accumulation.
+3. Require finite losses, finite nonzero gradients, matching config fingerprint, and measured memory headroom.
+4. Estimate the 10,000-step run duration from measured optimizer-step time, including validation/checkpoint overhead.
+5. Run a short real-corpus training/resume test before the full run.
+
+Command:
+
+```bash
+python tools/profile_train.py --config configs/nol100.yaml --steps 5 --require_cuda --output profile_report.json
+python tools/research_preflight.py --config configs/nol100.yaml --data_dir datasets/nol_negative --profile_report profile_report.json
+```
+
+A profile on a smaller model or CPU cannot pass the full-scale gate. No accelerator profile is claimed until it has actually run on hardware.
+
+## Memory caveat
+
+The target uses batch 1, sequence length 1,024, gradient accumulation 8, and activation checkpointing. The disposable profile uses the same model/config/optimizer schedule but synthetic inputs. An OOM is a valid result: record it, then investigate microbatch, precision, checkpointing, or optimizer-state memory without silently changing the target contract.

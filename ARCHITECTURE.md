@@ -1,0 +1,108 @@
+# NOL Constraint-Field Network (NCFN) — architecture specification
+
+## Design intent
+
+The NCFN is a custom causal sequence architecture for investigating negative-only learning. It is not a Transformer variant: there are no query/key/value attention matrices, attention heads, attention weights, or Transformer blocks.
+
+The byte readout gives the system a way to assign scores to possible next symbols. That output interface does not define the internal architecture. The central representation is a stack of local, associative, and subtractive field updates.
+
+## State and operators
+
+Let the input byte IDs be embedded as:
+
+`X_0 = Embedding(bytes)`
+
+Each layer receives a state `X` shaped `[batch, time, channels]`.
+
+### 1. Multi-scale local field
+
+For odd kernels `K = {3, 9, 27}`, apply a depthwise causal convolution independently per channel. Left padding ensures position `t` can only depend on positions `<= t`.
+
+`Local(X)_t = sum_k alpha[k, channel] * CausalDepthwiseConv_k(RMSNorm(X))_t`
+
+The scale coefficients are normalized with a softmax over kernel scales separately for each channel.
+
+### 2. Prefix associative memory
+
+Project the normalized state into write values and gates:
+
+`V_t = tanh(W_v X_t)`
+
+`G_t = sigmoid(W_g X_t)`
+
+Then compute the gated prefix average:
+
+`Memory_t = sum_{i<=t}(G_i * V_i) / (sum_{i<=t}(G_i) + epsilon)`
+
+This is a causal associative summary implemented with cumulative sums. It has no attention matrix and no token-to-token softmax.
+
+### 3. Subtractive inhibitory stream
+
+Combine the current normalized state and associative memory:
+
+`C_t = X_t + Memory_t`
+
+`I_t = sigmoid(W_ig C_t) * tanh(W_iv C_t)`
+
+The inhibitory proposal is explicitly subtracted from the unconstrained field. It is a learned interaction stream; it is not hard-coded to always reduce vector norm.
+
+### 4. Field update
+
+`F_t = tanh(W_f(Local_t + Memory_t - I_t))`
+
+`X'_t = X_t + W_o F_t`
+
+### 5. Gated channel update
+
+`U_t = silu(W_gate RMSNorm(X'_t)) * W_value RMSNorm(X'_t)`
+
+`X_next = X'_t + W_down U_t`
+
+The stack repeats this field update 14 times in the 100M configuration. A tied byte embedding/readout produces scores for the 256 byte values only. BOS is input-only; there is no EOS or PAD token in the training sequence arrays, and no special token can become a candidate output.
+
+## Parameter budget
+
+Target configuration:
+
+| Setting | Value |
+|---|---:|
+| Input vocabulary | 257 (256 bytes + BOS) |
+| Output vocabulary | 256 (byte IDs only) |
+| Width | 768 |
+| Field layers | 14 |
+| Gated update multiplier | 2 |
+| Local kernels | 3, 9, 27 |
+| Maximum model input | 1,024 positions |
+| Trainable parameters | **99,761,664** |
+| Self-attention modules | **0** |
+
+The count is measured from the instantiated PyTorch module, not estimated from a formula.
+
+## Negative-only update interface
+
+At each selected position, the data generator supplies a corrupted continuation byte and a boolean negative mask. The loss is applied only where the mask is true:
+
+`L = mean(relu(log P_theta(byte_negative | prefix) - log(margin)))`
+
+There is no clean target term. A masked position receives a penalty for assigning probability to its designated corrupted byte. The model is not told which alternative should be emitted.
+
+"Negative-only" describes the supervision signal, not the sign of each scalar parameter update. Gradient descent can increase some parameter values and decrease others while reducing the negative-only objective.
+
+## What the architecture does not guarantee
+
+- It does not guarantee language learning or coherent generation.
+- It does not turn a finite set of forbidden examples into a unique desired distribution.
+- It does not guarantee that the inhibitory stream is useful merely because it exists.
+- It does not guarantee that increasing parameters improves results.
+
+Every custom component is a hypothesis to test with ablations and independent random seeds.
+
+## Component ablations
+
+The configuration exposes three switches so each proposed mechanism can be removed independently:
+
+- `use_local_field`
+- `use_prefix_memory`
+- `use_inhibitory_stream`
+
+Small-context-length smoke ablation configs are supplied under `configs/ablations/`. These are intended to test code paths and isolate component effects before spending GPU time on full-scale runs. Ablations must use the same negative-only data protocol and multiple seeds; their results should be interpreted within NOL's own architecture.

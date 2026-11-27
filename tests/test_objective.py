@@ -1,0 +1,70 @@
+import torch
+from objectives.negative import masked_log_probability_margin_loss, masked_unlikelihood_loss
+
+
+def _probability(logits, target, position):
+    return logits.detach().softmax(-1)[0, position, target].item()
+
+
+def test_margin_objective_pushes_only_selected_negative_probability_down():
+    torch.manual_seed(4)
+    logits = torch.randn(1, 3, 7, requires_grad=True)
+    targets = torch.tensor([[1, 2, 3]])
+    mask = torch.tensor([[True, False, False]])
+    before = _probability(logits, 1, 0)
+    loss, diag = masked_log_probability_margin_loss(logits, targets, mask, margin=0.01)
+    loss.backward()
+    assert torch.count_nonzero(logits.grad[0, 1:]).item() == 0
+    with torch.no_grad():
+        updated = logits - 0.1 * logits.grad
+        after = _probability(updated, 1, 0)
+    assert after < before
+    assert diag["negative_count"] == 1
+
+
+def test_unlikelihood_objective_pushes_negative_probability_down():
+    torch.manual_seed(4)
+    logits = torch.randn(1, 2, 4, requires_grad=True)
+    targets = torch.tensor([[1, 2]])
+    mask = torch.tensor([[True, False]])
+    before = _probability(logits, 1, 0)
+    loss, _ = masked_unlikelihood_loss(logits, targets, mask)
+    loss.backward()
+    with torch.no_grad():
+        updated = logits - 0.1 * logits.grad
+    assert _probability(updated, 1, 0) < before
+
+
+def test_empty_mask_fails_loudly():
+    logits = torch.randn(1, 2, 4, requires_grad=True)
+    targets = torch.tensor([[1, 2]])
+    mask = torch.zeros(1, 2, dtype=torch.bool)
+    try:
+        masked_log_probability_margin_loss(logits, targets, mask)
+    except ValueError:
+        return
+    raise AssertionError("empty negative mask should raise")
+
+
+def test_near_uniform_initialization_has_nonzero_margin_gradient():
+    logits = torch.zeros(1, 1, 256, requires_grad=True)
+    targets = torch.tensor([[42]])
+    mask = torch.tensor([[True]])
+    loss, diag = masked_log_probability_margin_loss(
+        logits, targets, mask, margin=0.5 / 256
+    )
+    loss.backward()
+    assert loss.item() > 0
+    assert diag["active_fraction"].item() == 1.0
+    assert torch.isfinite(logits.grad).all()
+
+
+def test_unmasked_special_targets_outside_output_vocab_are_ignored():
+    logits = torch.randn(1, 2, 256, requires_grad=True)
+    # 256 is BOS and is not part of the byte-only output vocabulary; 258 is invalid too.
+    targets = torch.tensor([[42, 258]])
+    mask = torch.tensor([[True, False]])
+    loss, diagnostics = masked_log_probability_margin_loss(logits, targets, mask)
+    loss.backward()
+    assert diagnostics["negative_count"] == 1
+    assert torch.isfinite(logits.grad).all()

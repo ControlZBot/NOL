@@ -1,0 +1,88 @@
+{
+  "kind": "synthetic_objective_geometry_not_training",
+  "classes": 256,
+  "set_mass_budget": 0.01,
+  "per_class_budget": 0.001953125,
+  "rows": [
+    {
+      "negative_count": 1,
+      "initial_negative_mass": 0.00390625,
+      "set_mass_loss": 0.0,
+      "set_mass_grad_l2": 0.0,
+      "per_class_loss": 0.6931471824645996,
+      "per_class_grad_l2": 0.998044963916957,
+      "set_mass_active": 0.0,
+      "per_class_active": 1.0
+    },
+    {
+      "negative_count": 2,
+      "initial_negative_mass": 0.0078125,
+      "set_mass_loss": 0.0,
+      "set_mass_grad_l2": 0.0,
+      "per_class_loss": 0.6931471824645996,
+      "per_class_grad_l2": 0.7043392293490403,
+      "set_mass_active": 0.0,
+      "per_class_active": 1.0
+    },
+    {
+      "negative_count": 4,
+      "initial_negative_mass": 0.015625,
+      "set_mass_loss": 0.4462871551513672,
+      "set_mass_grad_l2": 0.49607837082461076,
+      "per_class_loss": 0.6931471824645996,
+      "per_class_grad_l2": 0.49607837082461076,
+      "set_mass_active": 1.0,
+      "per_class_active": 1.0
+    },
+    {
+      "negative_count": 8,
+      "initial_negative_mass": 0.03125,
+      "set_mass_loss": 1.1394343376159668,
+      "set_mass_grad_l2": 0.34798527267687634,
+      "per_class_loss": 0.6931471824645996,
+      "per_class_grad_l2": 0.34798527267687634,
+      "set_mass_active": 1.0,
+      "per_class_active": 1.0
+    },
+    {
+      "negative_count": 16,
+      "initial_negative_mass": 0.0625,
+      "set_mass_loss": 1.8325815200805664,
+      "set_mass_grad_l2": 0.24206145913796356,
+      "per_class_loss": 0.6931471824645996,
+      "per_class_grad_l2": 0.24206145913796356,
+      "set_mass_active": 1.0,
+      "per_class_active": 1.0
+    },
+    {
+      "negative_count": 32,
+      "initial_negative_mass": 0.125,
+      "set_mass_loss": 2.525728702545166,
+      "set_mass_grad_l2": 0.16535945694153692,
+      "per_class_loss": 0.6931471824645996,
+      "per_class_grad_l2": 0.16535945694153692,
+      "set_mass_active": 1.0,
+      "per_class_active": 1.0
+    },
+    {
+      "negative_count": 64,
+      "initial_negative_mass": 0.25,
+      "set_mass_loss": 3.2188758850097656,
+      "set_mass_grad_l2": 0.10825317547305482,
+      "per_class_loss": 0.6931471824645996,
+      "per_class_grad_l2": 0.10825317547305482,
+      "set_mass_active": 1.0,
+      "per_class_active": 1.0
+    },
+    {
+      "negative_count": 128,
+      "initial_negative_mass": 0.5,
+      "set_mass_loss": 3.9120230674743652,
+      "set_mass_grad_l2": 0.0625,
+      "per_class_loss": 0.6931471824645996,
+      "per_class_grad_l2": 0.0625,
+      "set_mass_active": 1.0,
+      "per_class_active": 1.0
+    }
+  ]
+}
