@@ -101,6 +101,8 @@ Supported declared rules:
 | not_equal(A,B) | not_equal(B,A) | Inequality is symmetric |
 | mutually_excludes(A,B) | mutually_excludes(B,A) | The relation is explicitly mutual |
 | precedes(A,B), precedes(B,C) | precedes(A,C) | Strict ordering is transitive |
+| not_before(A,B), not_equal(A,B) | precedes(B,A) | Only when total_order=True |
+| not_after(A,B), not_equal(A,B) | precedes(A,B) | Only when total_order=True |
 
 Strict-order cycles produce self-precedence contradictions. The engine does not infer that a cat is an apple, parse arbitrary prose, infer category membership, or invent an ordering from a negative byte label.
 
