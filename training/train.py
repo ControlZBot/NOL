@@ -10,6 +10,7 @@ import torch
 import yaml
 from torch.utils.data import Dataset, DataLoader
 from training.sampler import StatefulRandomSampler, ConstraintCurriculumSampler
+from training.gradient_geometry import GradientGeometryTracker
 from tqdm import tqdm
 
 from architecture.model import ModelConfig, NOLFieldNetwork
@@ -188,6 +189,8 @@ def main():
     )
     use_amp = device.type == "cuda" and bool(training_cfg.get("amp", True))
     scaler = make_grad_scaler(use_amp)
+    geometry_cfg = training_cfg.get("gradient_geometry", {})
+    geometry_tracker = GradientGeometryTracker(geometry_cfg.get("chunks", 16)) if geometry_cfg.get("enabled", False) else None
 
     dataset_audit_sha256 = __import__("hashlib").sha256(
         json.dumps(dataset_audit, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -200,7 +203,7 @@ def main():
         "optimizer": config["optimizer"],
         "training_contract": {
             key: training_cfg.get(key) for key in
-            ("batch_size", "grad_accum", "warmup_steps", "grad_clip", "amp", "require_first_divergence_negative_policy", "constraint_curriculum", "adaptive_negative_pressure")
+            ("batch_size", "grad_accum", "warmup_steps", "grad_clip", "amp", "require_first_divergence_negative_policy", "constraint_curriculum", "adaptive_negative_pressure", "gradient_geometry")
         },
         "seed": seed,
     }
@@ -325,6 +328,7 @@ def main():
             scaler.unscale_(optimizer)
             if not all(torch.isfinite(torch.tensor(value)) for value in losses):
                 raise FloatingPointError(f"non-finite objective at step {step}; optimizer step aborted")
+            geometry_metrics = geometry_tracker.observe(model) if geometry_tracker is not None else {}
             gradient_norm = torch.nn.utils.clip_grad_norm_(
                 model.parameters(), float(training_cfg.get("grad_clip", 1.0))
             )
@@ -354,6 +358,8 @@ def main():
                 "val_id_local_rms": "",
                 "val_id_memory_rms": "",
                 "val_id_inhibition_rms": "",
+                "gradient_geometry_mean_cosine": geometry_metrics.get("gradient_geometry_mean_cosine", ""),
+                "gradient_geometry_groups": geometry_metrics.get("gradient_geometry_groups", ""),
             }
 
             if eval_every > 0 and step > 0 and step % eval_every == 0:
