@@ -90,7 +90,7 @@ def test_resume_contract_rejects_changed_training_horizon(tmp_path):
 
     model = NOLFieldNetwork(ModelConfig(dim=32, n_layers=1, local_kernels=(3, 5, 9)))
     path = tmp_path / "horizon.pt"
-    save_checkpoint(path, model, None, None, 4, config, 7, metadata=metadata)
+    save_checkpoint(path, model, torch.optim.AdamW(model.parameters(), lr=1e-4), None, 4, config, 7, metadata=metadata)
 
     changed_config = {
         **config,
