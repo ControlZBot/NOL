@@ -43,3 +43,81 @@ class StatefulRandomSampler(Sampler[int]):
                 raise ValueError("sampler checkpoint cursor is out of range")
         self.order = order
         self.cursor = cursor
+
+
+
+class ConstraintCurriculumSampler(StatefulRandomSampler):
+    """Checkpointable sampler that gradually admits higher-mask-density rows.
+
+    Mask density is only a controllable corruption-complexity proxy; it is not
+    a semantic difficulty label. The sampler never changes or fabricates labels.
+    """
+    def __init__(
+        self, data_source, difficulty, generator=None, *,
+        initial_fraction=0.25, progress=0.0,
+    ):
+        super().__init__(data_source, generator)
+        if len(difficulty) != len(data_source):
+            raise ValueError("difficulty length must match data source")
+        if not 0.0 < float(initial_fraction) <= 1.0:
+            raise ValueError("initial_fraction must be in (0, 1]")
+        self.difficulty = [float(value) for value in difficulty]
+        self.initial_fraction = float(initial_fraction)
+        self.progress = min(1.0, max(0.0, float(progress)))
+
+    def set_progress(self, progress):
+        progress = min(1.0, max(0.0, float(progress)))
+        if self.order is not None and self.cursor < len(self.order):
+            raise RuntimeError("curriculum progress can only change at an epoch boundary")
+        if progress != self.progress:
+            self.progress = progress
+            self.order = None
+            self.cursor = 0
+
+    def __iter__(self):
+        if self.order is None or self.cursor >= len(self.order):
+            count = max(1, int(round(
+                len(self.data_source) *
+                (self.initial_fraction + (1.0 - self.initial_fraction) * self.progress)
+            )))
+            ranked = sorted(range(len(self.data_source)), key=lambda i: (self.difficulty[i], i))
+            eligible = ranked[:count]
+            permutation = torch.randperm(len(eligible), generator=self.generator).tolist()
+            self.order = [eligible[i] for i in permutation]
+            self.cursor = 0
+        while self.cursor < len(self.order):
+            index = self.order[self.cursor]
+            self.cursor += 1
+            yield index
+
+    def __len__(self):
+        count = max(1, int(round(
+            len(self.data_source) *
+            (self.initial_fraction + (1.0 - self.initial_fraction) * self.progress)
+        )))
+        return count
+
+    def state_dict(self):
+        state = super().state_dict()
+        state.update({
+            "curriculum_progress": self.progress,
+            "curriculum_initial_fraction": self.initial_fraction,
+        })
+        return state
+
+    def load_state_dict(self, state):
+        initial = float(state.get("curriculum_initial_fraction", self.initial_fraction))
+        if initial != self.initial_fraction:
+            raise ValueError("curriculum initial_fraction differs from checkpoint")
+        order = state.get("order")
+        cursor = int(state.get("cursor", 0))
+        if order is not None:
+            if len(order) > len(self.data_source) or len(set(order)) != len(order):
+                raise ValueError("curriculum sampler order is invalid")
+            if any(not isinstance(i, int) or i < 0 or i >= len(self.data_source) for i in order):
+                raise ValueError("curriculum sampler index is out of range")
+            if not 0 <= cursor <= len(order):
+                raise ValueError("curriculum sampler cursor is out of range")
+        self.progress = min(1.0, max(0.0, float(state.get("curriculum_progress", 0.0))))
+        self.order = order
+        self.cursor = cursor
