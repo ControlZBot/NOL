@@ -170,10 +170,9 @@ def test_procedural_dataset_rejects_a_label_that_violates_its_rule(tmp_path):
     from data.procedural_constraints import TransitionRules
     rules = TransitionRules(**metadata[row]["rules"])
     source = metadata[row]["source_state"]
-    legal = [
-        ord("A") + state for state in range(rules.state_count)
-        if rules.allows(source, state)
-    ]
+    from data.procedural_constraints import shortest_path_next_states
+    goal = metadata[row]["goal_state"]
+    legal = [ord("A") + state for state in shortest_path_next_states(rules, source, goal)]
     ids[row, -1, 0] = legal[0]
     metadata[row]["forbidden_next_byte_ids"] = sorted(
         int(value) for value in ids[row, -1][masks[row, -1]]
