@@ -98,3 +98,16 @@ def test_research_preflight_rejects_all_changed_policy_when_first_divergence_is_
     report = assess_preflight(config, dataset, profile, "abc")
     assert report["status"] == "NO_GO"
     assert not report["checks"]["first_divergence_negative_policy"]
+
+
+
+def test_research_preflight_honors_explicit_parameter_target(monkeypatch):
+    import tools.research_preflight as preflight
+    config, dataset, profile = _fixtures()
+    monkeypatch.setattr(preflight, "configured_parameter_count", lambda _: 123)
+    profile["parameters"] = 123
+    report = preflight.assess_preflight(
+        config, dataset, profile, "abc", expected_parameters=123
+    )
+    assert report["status"] == "GO"
+    assert report["target_parameters"] == 123
