@@ -18,6 +18,23 @@ class TransitionRules:
     step_sizes: tuple[int, ...]
     require_even_source_for_step: int | None = None
 
+    def __post_init__(self):
+        if not 2 <= int(self.state_count) <= len(SYMBOLS):
+            raise ValueError(f"state_count must be between 2 and {len(SYMBOLS)}")
+        normalized_steps = tuple(int(value) for value in self.step_sizes)
+        if not normalized_steps or any(
+            value < 1 or value >= int(self.state_count) for value in normalized_steps
+        ):
+            raise ValueError("step_sizes must be non-empty values inside the state range")
+        if len(set(normalized_steps)) != len(normalized_steps):
+            raise ValueError("step_sizes must not contain duplicates")
+        object.__setattr__(self, "step_sizes", normalized_steps)
+        if self.require_even_source_for_step is not None:
+            required = int(self.require_even_source_for_step)
+            if required not in normalized_steps:
+                raise ValueError("require_even_source_for_step must be one of step_sizes")
+            object.__setattr__(self, "require_even_source_for_step", required)
+
     def allows(self, source: int, target: int) -> bool:
         if not (0 <= source < self.state_count and 0 <= target < self.state_count):
             return False
