@@ -149,8 +149,13 @@ def test_procedural_dataset_rejects_a_label_that_violates_its_rule(tmp_path):
     # Replace one explicitly forbidden state with a legal transition at the same context.
     metadata = [json.loads(line) for line in (tmp_path / "constraints_train.jsonl").read_text().splitlines()]
     row = 0
-    legal = [ord("A") + state for state in range(12)
-             if state not in [value - ord("A") for value in metadata[row]["forbidden_next_byte_ids"]]]
+    from data.procedural_constraints import TransitionRules
+    rules = TransitionRules(**metadata[row]["rules"])
+    source = metadata[row]["source_state"]
+    legal = [
+        ord("A") + state for state in range(rules.state_count)
+        if rules.allows(source, state)
+    ]
     ids[row, -1, 0] = legal[0]
     metadata[row]["forbidden_next_byte_ids"] = sorted(
         int(value) for value in ids[row, -1][masks[row, -1]]
@@ -252,7 +257,7 @@ def test_negative_set_loss_gradient_moves_probability_away_from_forbidden_classe
 
 
 def test_seen_rule_splits_have_disjoint_contexts_and_heldout_rules_are_separate(tmp_path):
-    write_dataset(tmp_path, seed=31, per_rule=4)
+    write_dataset(tmp_path, seed=31, per_rule=64)
     contexts = {}
     signatures = {}
     for split in ("train", "validation", "test", "held_out_test"):
