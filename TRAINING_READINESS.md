@@ -23,10 +23,10 @@ This change improves context alignment but does not establish semantic invalidit
 
 1. **Target GPU profile (corpus-independent).** Run the exact target configuration in Kaggle profile mode. The profiler performs two warmup steps followed by at least five measured optimizer steps. Record actual device, memory headroom, throughput, finite losses, and nonzero gradients. This can be completed before source data is prepared.
 2. **Rights-reviewed source corpus.** At least 30 independent documents are required by the target config. The current 31-title candidate register has zero completed rights reviews. Each exact edition and its contributors must be reviewed for the intended jurisdiction; a catalog or US public-domain label is not sufficient.
-2. **Completed source manifest.** Every selected text needs its source URL, access date, rights status, reviewer role, review date, jurisdiction, and evidence in sources.csv.
-3. **Research dataset.** Prepare the 1,024-byte dataset with --negative_position_policy first_divergence, then pass the strict data.audit gate. The audit must report reviewed provenance and document-level split integrity.
-4. **Real-corpus smoke and recovery.** Run a short job using the prepared corpus, verify validation and diagnostics, save a checkpoint, resume it, and confirm the run contract matches.
-5. **Full-run estimate.** Use measured optimizer-step time and the intended runtime limits to determine whether the 10,000-step run can complete and how checkpoints will be preserved.
+3. **Completed source manifest.** Every selected text needs its source URL, access date, rights status, reviewer role, review date, jurisdiction, and evidence in sources.csv.
+4. **Research dataset.** Prepare the 1,024-byte dataset with --negative_position_policy first_divergence, then pass the strict data.audit gate. The audit must report reviewed provenance and document-level split integrity.
+5. **Real-corpus smoke and recovery.** Run a short job using the prepared corpus, verify validation and diagnostics, save a checkpoint, resume it, and confirm the run contract matches.
+6. **Full-run estimate.** Use measured optimizer-step time and the intended runtime limits to determine whether the 10,000-step run can complete and how checkpoints will be preserved.
 
 ## Baseline target configuration
 
