@@ -48,8 +48,8 @@ class ExperienceMemory:
     def __init__(self, path: str | Path, *, timeout: float = 30.0):
         self.path = str(path)
         self.timeout = float(timeout)
-        if self.timeout <= 0:
-            raise ValueError("timeout must be positive")
+        if not math.isfinite(self.timeout) or self.timeout <= 0:
+            raise ValueError("timeout must be finite and positive")
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as db:
             db.execute("PRAGMA journal_mode=WAL")
@@ -164,7 +164,7 @@ class ExperienceMemory:
         for row in rows:
             (record_id, key, content, status, item_scope, provenance,
              confidence, encoded_embedding, encoded_tags) = row
-            if not include_unverified and status == "unverified":
+            if not include_unverified and status != "verified":
                 continue
             stored_embedding = tuple(json.loads(encoded_embedding)) if encoded_embedding else None
             if query_embedding is not None and stored_embedding is not None:
