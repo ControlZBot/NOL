@@ -1,13 +1,14 @@
-"""Neural Activation Pathway Search (NAPS) recurrent-state prototype.
+"""Neural Activation Pathway Search (NAPS).
 
-This module is deliberately isolated from the NCFN training path. It explores a
-bounded set of latent trajectories using one shared transition repeatedly.
-It does not score a pathway as correct, prune branches, or add optimizer
-supervision. Those mechanisms require separate, justified experiments.
+NAPS evolves actual NCFN latent activations along bounded candidate paths.
+When supplied an existing NCFN layer, it reuses that exact module and its
+parameters rather than copying a second transition network. The optional
+standalone transition is retained for isolated mechanism tests only.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Optional
 
 import torch
 from torch import nn
@@ -29,30 +30,52 @@ class NAPSConfig:
 
 
 class NAPSPathwaySearch(nn.Module):
-    """Evolve multiple latent pathways with a shared recurrent transition.
+    """Explore alternative evolutions of a causal latent activation tensor.
 
     Args:
-        initial_state: Causal NCFN features shaped [batch, time, dim].
+        initial_state: NCFN features shaped [batch, time, dim].
+        shared_transition: preferably an existing NCFN ConstraintFieldLayer.
+            Its exact parameters are reused; this object is deliberately held
+            without registering a second module tree. The owning NCFN remains
+            responsible for optimizer/checkpoint ownership.
+        standalone_transition: when no shared layer is supplied, use the small
+            learned transition below for isolated NAPS mechanism experiments.
 
     Returns:
-        Trajectory tensor shaped [steps + 1, batch, branches, time, dim].
-        Index zero contains the branch-initialized states; later indices
-        contain successive recurrent states.
+        [steps + 1, batch, branches, time, dim] activation trajectories.
 
-    The module performs no cross-time mixing. Causality therefore depends on
-    the supplied initial features being causal, as they are for NCFN.
+    This module does not rank trajectories as correct. It only exposes the
+    candidate states for an independent constraint evaluator or verifier.
     """
 
-    def __init__(self, config: NAPSConfig):
+    def __init__(
+        self,
+        config: NAPSConfig,
+        shared_transition: Optional[nn.Module] = None,
+    ):
         super().__init__()
         self.config = config
-        dim = config.dim
-        self.branch_codes = nn.Parameter(torch.empty(config.branches, dim))
-        self.context_projection = nn.Linear(dim, dim, bias=False)
-        self.state_projection = nn.Linear(dim * 2, dim, bias=False)
-        self.gate_projection = nn.Linear(dim * 2, dim, bias=False)
-        self.norm = nn.LayerNorm(dim)
+        self.branch_codes = nn.Parameter(torch.empty(config.branches, config.dim))
         nn.init.normal_(self.branch_codes, mean=0.0, std=0.02)
+
+        # Avoid registering a second copy of the NCFN layer under NAPS. The
+        # shared object is still called normally and gradients flow into its
+        # original parameters owned by the NCFN.
+        object.__setattr__(self, "_shared_transition", shared_transition)
+        if shared_transition is None:
+            self.context_projection = nn.Linear(config.dim, config.dim, bias=False)
+            self.state_projection = nn.Linear(config.dim * 2, config.dim, bias=False)
+            self.gate_projection = nn.Linear(config.dim * 2, config.dim, bias=False)
+            self.norm = nn.LayerNorm(config.dim)
+        else:
+            self.context_projection = None
+            self.state_projection = None
+            self.gate_projection = None
+            self.norm = None
+
+    @property
+    def uses_shared_transition(self) -> bool:
+        return self._shared_transition is not None
 
     def forward(self, initial_state: torch.Tensor) -> torch.Tensor:
         if initial_state.ndim != 3:
@@ -64,17 +87,40 @@ class NAPSPathwaySearch(nn.Module):
         if initial_state.shape[1] < 1:
             raise ValueError("time dimension must be non-empty")
 
-        context = self.context_projection(initial_state)
-        branch_codes = self.branch_codes[None, :, None, :]
-        state = initial_state[:, None, :, :] + branch_codes
-        batch, branches, time, dim = state.shape
-        context = context[:, None, :, :].expand(batch, branches, time, dim)
-
+        batch, time, dim = initial_state.shape
+        state = initial_state[:, None, :, :] + self.branch_codes[None, :, None, :]
         trajectory = [state]
-        for _ in range(self.config.steps):
-            joined = torch.cat((state, context), dim=-1)
-            proposal = torch.tanh(self.state_projection(joined))
-            gate = torch.sigmoid(self.gate_projection(joined))
-            state = self.norm(state + gate * proposal)
-            trajectory.append(state)
+
+        if self.uses_shared_transition:
+            for _ in range(self.config.steps):
+                flat = state.reshape(batch * self.config.branches, time, dim)
+                evolved = self._shared_transition(flat)
+                if isinstance(evolved, tuple):
+                    evolved = evolved[0]
+                state = evolved.reshape(batch, self.config.branches, time, dim)
+                trajectory.append(state)
+        else:
+            context = self.context_projection(initial_state)
+            context = context[:, None, :, :].expand_as(state)
+            for _ in range(self.config.steps):
+                joined = torch.cat((state, context), dim=-1)
+                proposal = torch.tanh(self.state_projection(joined))
+                gate = torch.sigmoid(self.gate_projection(joined))
+                state = self.norm(state + gate * proposal)
+                trajectory.append(state)
+
         return torch.stack(trajectory, dim=0)
+
+    @staticmethod
+    def activation_summary(trajectory: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Return descriptive activation statistics, never correctness scores."""
+        if trajectory.ndim != 5:
+            raise ValueError("trajectory must have shape [steps, batch, branches, time, dim]")
+        return {
+            "mean": trajectory.detach().float().mean(dim=(-1, -2)),
+            "rms": trajectory.detach().float().square().mean(dim=(-1, -2)).sqrt(),
+            "max_abs": trajectory.detach().float().abs().amax(dim=(-1, -2)),
+            "step_delta_rms": (
+                trajectory[1:].detach().float() - trajectory[:-1].detach().float()
+            ).square().mean(dim=(-1, -2, -3)).sqrt(),
+        }
