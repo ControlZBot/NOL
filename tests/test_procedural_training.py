@@ -101,13 +101,24 @@ def test_procedural_evaluation_reports_set_mass_not_individual_class_probability
     assert model.training is True
     assert metrics["mean_forbidden_set_mass"] > 0.0
     assert metrics["explicit_negative_class_count"] > metrics["negative_positions"]
-    assert metrics["mean_non_state_alphabet_mass"] > 0.0
+    assert metrics["mean_out_of_alphabet_mass"] > 0.0
+    assert metrics["mean_illegal_in_alphabet_mass"] > 0.0
+    # The full forbidden set is exactly the complement of legal transitions.
+    assert (
+        metrics["mean_forbidden_set_mass"] + metrics["mean_legal_state_mass"]
+    ) == pytest.approx(1.0, abs=1e-6)
+    # The diagnostic partition separates illegal in-alphabet bytes from
+    # bytes outside the finite-state alphabet.
     accounted_mass = (
-        metrics["mean_forbidden_set_mass"]
-        + metrics["mean_legal_state_mass"]
-        + metrics["mean_non_state_alphabet_mass"]
+        metrics["mean_legal_state_mass"]
+        + metrics["mean_illegal_in_alphabet_mass"]
+        + metrics["mean_out_of_alphabet_mass"]
     )
     assert accounted_mass == pytest.approx(1.0, abs=1e-6)
+    assert metrics["mean_forbidden_set_mass"] == pytest.approx(
+        metrics["mean_illegal_in_alphabet_mass"] + metrics["mean_out_of_alphabet_mass"],
+        abs=1e-6,
+    )
 
 
 def test_sparse_dataset_rejects_misaligned_labels(tmp_path):

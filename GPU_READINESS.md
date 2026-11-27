@@ -43,6 +43,27 @@ The complete machine-readable report is preserved at [research/profiles/t4-targe
 
 At the measured 2.2864 seconds per optimizer step, 10,000 steps imply approximately 6.35 hours of optimizer compute alone. Treat this as a lower bound. The actual run must measure all omitted costs and may need to resume from a checkpoint if it approaches the notebook session limit.
 
+## Bounded procedural GPU experiment — 2026-11-27
+
+A separate 100-step run used the full 103,659,376-parameter NCFN on one Tesla T4 with a generated finite-state dataset (768 examples across six rule signatures; rule signatures were held out across train, validation, and test). It completed and produced checkpoints plus an evaluation-only report. It was **not** language-model training, pathfinding training, or evidence of general reasoning.
+
+The first held-out report showed:
+
+| Metric | Result |
+|---|---:|
+| Mean forbidden-set probability mass | 0.6245% |
+| Maximum forbidden-set probability mass | 0.7368% |
+| Mean legal-state probability mass | 0.1006% |
+| Mean probability outside task alphabet | 99.2749% |
+| Held-out negative positions | 256 |
+| Explicit negative classes | 2,633 |
+
+This exposed a formulation bug: the original procedural labels marked only illegal symbols *inside* the finite-state alphabet, while the model's softmax covered all 256 byte IDs. The optimizer could therefore suppress the marked symbols while assigning nearly all probability to unrelated bytes. The low forbidden mass was not a successful task result.
+
+The correction in `research/procedural-full-vocabulary-constraints` marks every output byte except the explicitly legal next-state bytes as negative. The dataset validator checks that exact 256-class complement. Evaluation now partitions probability into legal states, illegal states within the task alphabet, and bytes outside the alphabet, while total forbidden mass covers the latter two categories. This remains a negative-only objective: no legal byte is used as a positive target or rewarded.
+
+The corrected formulation must pass the full software suite and a fresh bounded GPU experiment before any conclusions are drawn. The original 100-step run is retained as a diagnostic baseline and is not silently relabelled as a successful learning result.
+
 ## Long-run submission and collection
 
 The Kaggle notebook session limit is 12 hours. The GitHub workflow therefore submits the approval-gated train run with a 43,200-second Kaggle timeout and exits without waiting for the entire training session. After the Kaggle run finishes, dispatch the workflow in collect mode to download its outputs. Profile and smoke modes continue to wait for completion and collect outputs in the same workflow run.

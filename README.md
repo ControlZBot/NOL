@@ -68,7 +68,9 @@ A byte-level change is not necessarily an invalid continuation in every context.
 
 `data/procedural_constraints.py` generates finite-state transition tasks with explicit rules and multiple forbidden next-state symbols. The procedural trainer validates the rule metadata and checks every marked negative against the declared transition rule before optimization. Evaluator-only solution paths are stored separately from optimizer-side arrays and metadata.
 
-The procedural objective suppresses probability mass assigned to forbidden states. It does not reward a legal transition, require the output to stay inside the task alphabet, or teach a path to the goal. The evaluator therefore reports forbidden-state mass, legal-state mass, and probability mass outside the task alphabet separately. Low forbidden mass alone is not evidence of task-solving ability.
+The procedural output head predicts all 256 byte IDs, while each task defines a much smaller finite-state alphabet. Therefore, the optimizer-side negative set must contain the complete complement of the legal next-state IDs across the **entire 256-byte output vocabulary**, not merely the illegal symbols inside the task alphabet. The dataset validator enforces this exact complement and rejects missing, duplicated, or rule-invalid labels.
+
+The procedural objective suppresses probability mass assigned to all explicitly forbidden byte IDs. It does not reward a particular legal transition or teach a path to the goal. The evaluator separately reports total forbidden-set mass, legal-state mass, illegal in-alphabet mass, and out-of-alphabet mass. Low forbidden mass alone is not evidence of task-solving ability.
 
 ### Neural Activation Pathway Search
 

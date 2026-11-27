@@ -59,6 +59,7 @@ class ProceduralNegativeDataset(Dataset):
             raise FileNotFoundError(f"missing procedural training metadata: {metadata_path.name}")
         records = [json.loads(line) for line in metadata_path.read_text(encoding="utf-8").splitlines() if line.strip()]
         self.legal_class_ids = []
+        self.state_alphabet_ids = []
         self.rule_signatures = set()
         if len(records) != len(self.tokens):
             raise ValueError(f"procedural metadata row count mismatch in {split}")
@@ -109,13 +110,25 @@ class ProceduralNegativeDataset(Dataset):
                 or goal_symbol[0] - ord("A") == source_state
             ):
                 raise ValueError(f"procedural context goal is outside the task alphabet in {split} row {index}")
-            forbidden_states = [value - ord("A") for value in actual]
+            legal_class_ids = tuple(
+                ord("A") + state for state in range(rules.state_count)
+                if rules.allows(source_state, state)
+            )
+            expected_forbidden_ids = sorted(set(range(256)) - set(legal_class_ids))
+            if actual != expected_forbidden_ids:
+                raise ValueError(
+                    f"procedural forbidden set is incomplete or rule-invalid in {split} row {index}"
+                )
+            forbidden_states = [
+                value - ord("A") for value in actual
+                if ord("A") <= value < ord("A") + rules.state_count
+            ]
             expected_forbidden_states = [
                 state for state in range(rules.state_count)
                 if not rules.allows(source_state, state)
             ]
             if sorted(forbidden_states) != expected_forbidden_states:
-                raise ValueError(f"procedural forbidden set is incomplete or rule-invalid in {split} row {index}")
+                raise ValueError(f"procedural in-alphabet forbidden set is invalid in {split} row {index}")
             if not verify_negative_labels(rules, source_state, forbidden_states):
                 raise ValueError(f"procedural negative label violates no rule in {split} row {index}")
             expected_hash = hashlib.sha256(
@@ -124,11 +137,9 @@ class ProceduralNegativeDataset(Dataset):
             if record.get("rule_sha256") != expected_hash:
                 raise ValueError(f"procedural rule hash mismatch in {split} row {index}")
             self.rule_signatures.add(expected_hash)
-            if any(value < ord("A") or value >= ord("A") + rules.state_count for value in actual):
-                raise ValueError(f"procedural forbidden symbol outside state alphabet in {split} row {index}")
-            self.legal_class_ids.append(tuple(
+            self.legal_class_ids.append(legal_class_ids)
+            self.state_alphabet_ids.append(tuple(
                 ord("A") + state for state in range(rules.state_count)
-                if rules.allows(source_state, state)
             ))
 
     def __len__(self):
@@ -153,7 +164,8 @@ def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=Non
     negative_count = 0
     entropy_sum = 0.0
     legal_mass_sum = 0.0
-    non_state_mass_sum = 0.0
+    out_of_alphabet_mass_sum = 0.0
+    illegal_in_alphabet_mass_sum = 0.0
     batches = 0
     sample_offset = 0
     with _temporary_eval_mode(model), torch.no_grad():
@@ -177,19 +189,29 @@ def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=Non
                 active_sum += float((valid_mass > 0.01).float().sum())
                 position_count += valid_mass.numel()
                 negative_count += int(mask.sum())
+                if probabilities.shape[-1] != 256:
+                    raise ValueError("procedural byte evaluation requires a 256-class output head")
                 legal_mask = torch.zeros(
                     (tokens.shape[0], probabilities.shape[-1]),
                     dtype=torch.bool, device=device,
                 )
+                out_of_alphabet_mask = torch.ones_like(legal_mask)
                 for local_index in range(tokens.shape[0]):
-                    legal_ids = dataset.legal_class_ids[sample_offset + local_index]
+                    row_index = sample_offset + local_index
+                    legal_ids = dataset.legal_class_ids[row_index]
+                    alphabet_ids = dataset.state_alphabet_ids[row_index]
                     if legal_ids:
                         legal_mask[local_index, list(legal_ids)] = True
+                    out_of_alphabet_mask[local_index, list(alphabet_ids)] = False
                 final_probabilities = probabilities[:, -1, :]
                 legal_mass = (final_probabilities * legal_mask).sum(dim=-1)
-                non_state_mass = (1.0 - valid_mass - legal_mass).clamp_min(0.0)
+                out_of_alphabet_mass = (final_probabilities * out_of_alphabet_mask).sum(dim=-1)
+                illegal_in_alphabet_mass = (
+                    1.0 - legal_mass - out_of_alphabet_mass
+                ).clamp_min(0.0)
                 legal_mass_sum += float(legal_mass.sum())
-                non_state_mass_sum += float(non_state_mass.sum())
+                out_of_alphabet_mass_sum += float(out_of_alphabet_mass.sum())
+                illegal_in_alphabet_mass_sum += float(illegal_in_alphabet_mass.sum())
             sample_offset += tokens.shape[0]
             entropy_sum += float((-(probabilities * probabilities.clamp_min(1e-12).log()).sum(-1)).mean())
             batches += 1
@@ -200,7 +222,16 @@ def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=Non
         "negative_positions": position_count,
         "explicit_negative_class_count": negative_count,
         "mean_legal_state_mass": legal_mass_sum / position_count if position_count else float("nan"),
-        "mean_non_state_alphabet_mass": non_state_mass_sum / position_count if position_count else float("nan"),
+        "mean_illegal_in_alphabet_mass": (
+            illegal_in_alphabet_mass_sum / position_count if position_count else float("nan")
+        ),
+        "mean_out_of_alphabet_mass": (
+            out_of_alphabet_mass_sum / position_count if position_count else float("nan")
+        ),
+        # Backward-compatible name retained for consumers of the first report.
+        "mean_non_state_alphabet_mass": (
+            out_of_alphabet_mass_sum / position_count if position_count else float("nan")
+        ),
         "output_entropy_nats": entropy_sum / batches if batches else float("nan"),
     }
 

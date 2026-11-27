@@ -11,6 +11,7 @@ on:
       - research/unified-constraint-architecture-v0.14
       - research/unified-nol-ecosystem-v0.16
       - research/current-source-audit
+      - research/procedural-full-vocabulary-constraints
   pull_request:
     branches:
       - main
