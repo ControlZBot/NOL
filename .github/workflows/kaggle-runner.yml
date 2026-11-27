@@ -44,8 +44,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
-      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
-      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
       REQUESTED_MODE: ${{ inputs.mode || 'auto' }}
       RESEARCH_DATASET_ID: ${{ inputs.research_dataset_id || '' }}
       CONFIRM_FULL_TRAINING: ${{ inputs.confirm_full_training || 'false' }}
@@ -54,6 +52,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configure Kaggle credentials
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
         shell: bash
         run: |
           set -euo pipefail
@@ -66,6 +67,7 @@ jobs:
               json.dump({"username": os.environ["KAGGLE_USERNAME"], "key": os.environ["KAGGLE_KEY"]}, f)
           os.chmod(os.path.expanduser("~/.kaggle/kaggle.json"), 0o600)
           PY
+          echo "KAGGLE_USERNAME=$KAGGLE_USERNAME" >> "$GITHUB_ENV"
 
       - name: Install Kaggle CLI
         run: python -m pip install --disable-pip-version-check --quiet kaggle
@@ -136,6 +138,8 @@ jobs:
           esac
           echo "SELECTED_MODE=$MODE" >> "$GITHUB_ENV"
           echo "KAGGLE_TIMEOUT=$KAGGLE_TIMEOUT" >> "$GITHUB_ENV"
+          export SELECTED_MODE="$MODE"
+          export KAGGLE_TIMEOUT="$KAGGLE_TIMEOUT"
           mkdir -p kaggle-kernel
           cp notebooks/kaggle_train.ipynb kaggle-kernel/kaggle_train.ipynb
           python - <<'PY'
