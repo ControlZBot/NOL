@@ -260,6 +260,9 @@ def main():
         "val_ood_negative_probability", "val_id_effective_rank_fraction",
         "val_id_active_channel_fraction", "val_id_inhibition_ratio",
         "val_id_local_rms", "val_id_memory_rms", "val_id_inhibition_rms",
+        "val_id_constraint_activity_rms", "val_id_conflict_mean", "val_id_propagation_rms",
+        "val_id_resonance_rms", "val_id_consolidated_rms", "val_id_competition_entropy",
+        "val_id_constraint_delta_rms", "gradient_geometry_mean_cosine", "gradient_geometry_groups",
     ]
     if args.resume and metrics_path.exists():
         # A run may have been resumed from an older checkpoint after later rows
