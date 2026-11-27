@@ -155,7 +155,7 @@ These are configurations and experiment records in one framework. They are not N
 - Specify exact state shapes, transition equations, branch semantics, and termination behavior.
 - **Initial implementation added:** `architecture/naps.py` provides a bounded recurrent prototype with branch codes, one shared transition reused across steps, and a trajectory tensor. `tests/test_naps.py` covers shape, finite values, gradients, deterministic state-dict restoration, input validation, and causal position isolation.
 - This initial prototype deliberately has no learned pathway ranking, pruning, merging, convergence detector, answer readout, verifier, or training integration. It is not yet a complete search algorithm.
-- Implement a small isolated recurrent-state prototype before integrating it into the full 100M model.
+- Extend and evaluate the isolated prototype before considering integration into the full 100M model.
 - Test deterministic behavior, finite values, gradient flow, causal/context isolation, and checkpoint round trips.
 - Compare one trajectory against multiple trajectories at equal total compute.
 - Verify that branch comparison does not accidentally use the known answer.
