@@ -79,7 +79,7 @@ jobs:
             --exclude '.git' --exclude '.pytest_cache' --exclude '__pycache__' \
             --exclude 'datasets' --exclude 'raw_text' --exclude 'runs' --exclude 'dist' \
             --exclude '*.pt' --exclude '*.npy' --exclude '*.npz' --exclude '*.jsonl'
-          (cd dist && zip -qr ../kaggle-source/NOL-100-v0.13-provenance.zip NOL-100)
+          (cd dist && zip -qr ../kaggle-source/NOL-100-v0.16-unified.zip NOL-100)
           python - <<'PY'
           import json, os
           username = os.environ["KAGGLE_USERNAME"].lower()
@@ -89,7 +89,7 @@ jobs:
               "description": "Private source bundle for the NOL research project. Not intended for public redistribution.",
               "id": f"{username}/nol-100-source",
               "licenses": [{"name": "other"}],
-              "resources": [{"path": "NOL-100-v0.13-provenance.zip", "description": "Versioned NOL source archive"}]
+              "resources": [{"path": "NOL-100-v0.16-unified.zip", "description": "Unified NOL v0.16 source archive"}]
           }
           with open("kaggle-source/dataset-metadata.json", "w", encoding="utf-8") as f:
               json.dump(metadata, f, indent=2)
