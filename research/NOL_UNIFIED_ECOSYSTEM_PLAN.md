@@ -1,6 +1,6 @@
 # NOL Unified Ecosystem — Architecture and Research Plan
 
-**Status:** Implementation in progress; isolated NAPS prototype added, not yet integrated or experimentally validated  
+**Status:** Implementation in progress; NAPS activation inspection is integrated at prototype level; procedural sparse negative-only training is wired into the unified trainer; tests/CI pending  
 **Target line:** v0.16 research  
 **Parent:** v0.15 parallel experience system  
 **Purpose:** Freeze the current direction, define one coherent framework, and provide the implementation plan before any further training.
