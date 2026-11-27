@@ -1,73 +1,80 @@
-# NOL-100 training readiness
+# NOL v0.16 — Training Readiness
 
 ## Current state
 
-The pre-v0.14 NOL software path passed its earlier CPU validation. The unified-architecture v0.14 branch adds new components and must complete its own CI and smoke validation before it can be considered validated:
+NOL is being developed as one unified research system. The first-model learning boundary is strict negative-only: no positive next-byte targets, positive cross-entropy, preference rewards, positive training phase, or hybrid objective.
 
-- 71 automated tests pass in the v0.13 source bundle.
-- Python compilation passed for the earlier source bundle. The updated architecture parameter count must be verified by CI.
-- A 20-step CPU smoke run completed with a reduced model and synthetic fixture documents. It exercised data preparation, auditing, optimizer updates, validation, checkpoint creation, and final test reporting.
+The current draft increment adds:
+- the unified NCFN constraint field;
+- a bounded NAPS latent-path prototype;
+- external SQLite-WAL experience storage;
+- procedural finite-state constraint generation with multiple forbidden byte IDs per context;
+- a procedural sparse negative-only trainer routed through `training.train`.
 
-This establishes that the software can execute a small training run. It is not a research result. No full-size model has been trained, no rights-reviewed corpus has been prepared, and no physical accelerator profile has been completed.
+This is software integration work, not evidence that the model has learned language or general reasoning. The PR remains a draft and must not be merged without explicit authorization.
 
-## First baseline
+## Known research limits
 
-The current research target is configs/nol100.yaml with the log_probability_margin objective, unified constraint field, adaptive negative pressure, constraint curriculum, and gradient-geometry diagnostics. The target config requires the first_divergence dataset policy.
+- A byte corruption in natural text is not necessarily a semantically invalid continuation. The text corpus still needs legally reviewed sources and careful negative-label validation.
+- The procedural benchmark has exact transition rules, so its forbidden labels can be checked against those rules. However, the current loss only suppresses forbidden state symbols. It does not reward a legal transition, require the output to remain inside the task alphabet, or teach a path to the goal. Probability assigned to unrelated byte values can therefore evade the measured forbidden mass. Low forbidden mass alone is not task-solving success.
+- The procedural evaluator keeps solution paths separate from optimizer-side records. Evaluation must remain independent of optimizer inputs and checkpoint selection.
+- NAPS currently emits bounded latent trajectories. It does not yet rank, prune, merge, decode, independently verify, or train pathways end-to-end.
+- Experience memory is external episodic storage. There is no complete worker coordinator, automatic embedding generator, or neural-memory integration.
+- Negative-only constraints underdetermine a unique answer. A model can suppress known negatives while remaining uninformative or collapsing.
 
-Under this policy, only the earliest changed byte in each corrupted sequence is marked. All bytes before that position are unchanged, so the model scores the marked candidate under the original source prefix. The legacy all_changed policy remains available for comparison. Its later marked bytes can be conditioned on prefixes that already contain corruption.
+## Software and architecture gates
 
-This change improves context alignment but does not establish semantic invalidity. A replacement byte may still be a valid continuation in its context.
+Before any accelerator experiment:
+1. Complete the repository-wide correctness, edge-case, numerical-stability, and data-leakage audit.
+2. Pass the full automated test suite on the exact latest branch head.
+3. Pass Python compilation and notebook JSON validation.
+4. Verify the instantiated target parameter count and all configured ablation counts.
+5. Exercise procedural generation, strict rule-label validation, sparse multi-negative loss, training, validation, final test reporting, and checkpoint resume.
+6. Verify checkpoint continuation reproduces the same next sample order and optimizer trajectory as an uninterrupted run.
+7. Confirm evaluator-only answers and solution paths never enter optimizer-side arrays, metadata, or training batches.
+8. Keep NAPS isolated until causal behavior, gradient ownership, and matched-compute comparisons are tested.
 
-## What is still required
+A CI run on an earlier commit is not evidence that the current head passes. A skipped compile or architecture check is not a pass.
 
-1. **Target GPU profile (corpus-independent).** Run the exact target configuration in Kaggle profile mode. The profiler performs two warmup steps followed by at least five measured optimizer steps. Record actual device, memory headroom, throughput, finite losses, and nonzero gradients. This can be completed before source data is prepared.
-2. **Rights-reviewed source corpus.** At least 30 independent documents are required by the target config. The current 31-title candidate register has zero completed rights reviews. Each exact edition and its contributors must be reviewed for the intended jurisdiction; a catalog or US public-domain label is not sufficient.
-3. **Completed source manifest.** Every selected text needs its source URL, access date, rights status, reviewer role, review date, jurisdiction, and evidence in sources.csv.
-4. **Research dataset.** Prepare the 1,024-byte dataset with --negative_position_policy first_divergence, then pass the strict data.audit gate. The audit must report reviewed provenance and document-level split integrity.
-5. **Real-corpus smoke and recovery.** Run a short job using the prepared corpus, verify validation and diagnostics, save a checkpoint, resume it, and confirm the run contract matches.
-6. **Full-run estimate.** Use measured optimizer-step time for a compute-only lower bound, then separately measure or budget validation, checkpoint serialization, data loading, startup, and accelerator-session interruptions before deciding whether the 10,000-step run can complete.
+## Accelerator readiness
 
-## Baseline target configuration
+Kaggle CUDA GPU is the primary target. The expected target is 103,659,376 trainable parameters, width 768, 14 layers, sequence length 1,024, microbatch 1, gradient accumulation 8, and 10,000 optimizer steps.
 
-- Parameters: 103,659,376
-- Sequence length: 1,024 bytes
-- Microbatch: 1
-- Gradient accumulation: 8
-- Optimizer steps: 10,000
-- Optimizer: AdamW
-- Learning rate: 1e-4
-- Warmup: 100 steps
-- Checkpoints and negative-only in-distribution / OOD validation enabled
+The target-GPU profile must:
+- run on the actual Kaggle CUDA device;
+- use the exact current target configuration;
+- perform at least two warmup steps and five measured optimizer steps;
+- report finite losses and finite, nonzero gradients;
+- report peak allocated/reserved memory and remaining headroom;
+- record the exact config fingerprint and actual device name.
 
-The trainer is single-GPU. Multi-GPU DDP is not implemented. TPU support remains a separate profile-only path and is not required to complete the CUDA baseline.
+The reported optimizer-compute estimate is a lower bound. Validation, checkpoint serialization, data loading, startup, interruptions, and accelerator-session limits must be measured or budgeted separately.
 
-## Objective extensions
+TPU v5e-8 remains optional and profile-only. Eight-core TPU training, distributed optimization, and TPU checkpoint recovery are not implemented. TPU work must not block the CUDA baseline.
 
-The current training data supplies one negative byte ID per marked context. The indexed set-mass adapter therefore represents singleton sets and is mathematically equivalent to the corresponding single-class probability-margin hinge at the same threshold.
+## Natural-language corpus gate
 
-A genuinely different multi-negative experiment still requires a representation containing several independently justified negative byte IDs for the same context. That extension is not required to run the first singleton-negative baseline, but it is required before claiming that multi-negative set supervision has been implemented or evaluated.
+The current candidate register is not a reviewed corpus. Before a real-text experiment:
+- obtain at least 30 independent documents;
+- review the exact edition and rights status for the intended jurisdiction with an appropriate adult reviewer;
+- complete the source manifest, including URLs, access dates, reviewer role, review date, jurisdiction, and evidence;
+- split documents before corruption generation;
+- prepare the first-divergence dataset and pass the strict provenance audit;
+- confirm no clean source text is passed to the optimizer as a target.
+
+A US public-domain label alone does not establish that a text is public domain in Romania or throughout the EU.
 
 ## Go / no-go sequence
 
-- [ ] Run the corpus-independent 2-warmup + 5-measured-step CUDA target profile and confirm memory headroom.
-- [ ] Complete source rights review with an adult reviewer and create the reviewed manifest.
-- [ ] Prepare the research dataset with --negative_position_policy first_divergence.
-- [ ] Pass data.audit with strict provenance enabled.
-- [ ] Upload the project archive and reviewed dataset to the training environment.
-- [ ] Run a short real-corpus training and checkpoint-resume test.
-- [ ] Pass tools/research_preflight.py.
-- [ ] Start the 10,000-step baseline and preserve checkpoints, metrics, and test reports.
+- [ ] Finish repository hardening and resolve all findings.
+- [ ] Pass the full CI suite on the final audited commit.
+- [ ] Complete procedural smoke, evaluator-isolation, and exact checkpoint-resume tests.
+- [ ] Verify target architecture parameter counts and configuration matrix.
+- [ ] Complete the actual Kaggle CUDA target profile.
+- [ ] Complete rights review and source-manifest validation.
+- [ ] Prepare and strictly audit the natural-language dataset.
+- [ ] Run a short real-data smoke and checkpoint-resume test.
+- [ ] Re-run the strict preflight using the measured target profile.
+- [ ] Obtain explicit authorization before any full 10,000-step training run.
 
-A passing software test or falling negative loss does not demonstrate useful sequence behavior. Report collapse, null results, and negative outcomes without treating them as success.
-
-
-## Unified architecture validation gate
-
-The v0.14 extension is not yet a training result. Before any full training:
-- pass the updated software suite and compile checks;
-- verify the instantiated parameter count (expected 103,659,376);
-- test causal invariance, checkpoint/resume with the curriculum sampler, finite gradients, and the relational closure utility;
-- profile the updated architecture on Kaggle CUDA, including curriculum and diagnostic overhead;
-- run a reduced real-data smoke only after the rights-reviewed corpus and manifest gates are satisfied.
-
-The relational closure engine is a controlled symbolic reference utility. It must not be mistaken for learned relational reasoning by the neural model.
+No Kaggle profile, Kaggle smoke, full target training, or PR merge is authorized by this document.
