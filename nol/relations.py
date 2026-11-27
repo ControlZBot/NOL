@@ -100,8 +100,10 @@ def derive_constraint_closure(
                             *candidate, "total_order_complement", ((subject, relation, obj),)
                         ))
             if total_order and relation in {"minimum_of", "maximum_of"}:
-                domain_members = normalized_domains.get(obj, ())
-                if domain_members and subject not in domain_members:
+                if obj not in normalized_domains:
+                    raise ValueError(f"domain {obj!r} must be explicitly supplied")
+                domain_members = normalized_domains[obj]
+                if subject not in domain_members:
                     raise ValueError(f"{subject!r} is not a member of domain {obj!r}")
                 for member in domain_members:
                     if member == subject:
