@@ -1,0 +1,38 @@
+name: Build Kaggle source bundle
+
+on:
+  pull_request:
+    branches:
+      - develop
+    paths:
+      - '**.py'
+      - '**.yaml'
+      - '**.yml'
+      - '**.ipynb'
+      - 'VERSION'
+      - 'requirements.txt'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Build source bundle
+        run: |
+          mkdir -p dist
+          zip -r dist/NOL-100-v0.13-provenance.zip . \
+            -x '.git/*' '.pytest_cache/*' '**/__pycache__/*' \
+               'datasets/*' 'raw_text/*' 'runs/*' 'dist/*' \
+               '*.pt' '*.npy' '*.npz' '*.jsonl'
+      - name: Upload Kaggle bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOL-100-v0.13-provenance
+          path: dist/NOL-100-v0.13-provenance.zip
+          if-no-files-found: error
+          retention-days: 14
