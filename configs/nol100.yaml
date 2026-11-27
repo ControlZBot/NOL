@@ -39,6 +39,9 @@ training:
   num_workers: 0
   amp: true
   require_cuda: true
+  constraint_curriculum:
+    enabled: true
+    initial_fraction: 0.25
   adaptive_negative_pressure:
     enabled: true
     min_weight: 0.5
