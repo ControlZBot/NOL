@@ -293,6 +293,14 @@ def main():
         start_step = int(state["step"]) + 1
         print(f"resumed at step {start_step}")
 
+    max_steps = int(training_cfg["max_steps"])
+    if max_steps < 1:
+        raise ValueError("max_steps must be positive")
+    if start_step > max_steps:
+        raise ValueError(
+            f"checkpoint resumes at step {start_step}, beyond configured max_steps={max_steps}"
+        )
+
     output_dir = Path(training_cfg.get("output_dir", "runs/nol"))
     output_dir.mkdir(parents=True, exist_ok=True)
     metrics_path = output_dir / "metrics.csv"
@@ -322,7 +330,6 @@ def main():
         if new_log:
             writer.writeheader()
 
-        max_steps = int(training_cfg["max_steps"])
         accumulation = max(1, int(training_cfg.get("grad_accum", 1)))
         eval_every = int(training_cfg.get("eval_every", 200))
         save_every = int(training_cfg.get("save_every", 500))
