@@ -96,13 +96,14 @@ class ProceduralNegativeDataset(Dataset):
                 f"E={even_step if even_step is not None else -1:02d};"
                 f"S={chr(ord('A') + source_state)};G="
             )
-            if not context.startswith(expected_prefix) or not context.endswith(";"):
+            expected_prefix_bytes = expected_prefix.encode("utf-8")
+            if not context.startswith(expected_prefix_bytes) or not context.endswith(b";"):
                 raise ValueError(f"procedural context does not encode its declared rule/source in {split} row {index}")
-            goal_symbol = context[len(expected_prefix):-1]
+            goal_symbol = context[len(expected_prefix_bytes):-1]
             if (
                 len(goal_symbol) != 1
-                or not ord("A") <= ord(goal_symbol) < ord("A") + rules.state_count
-                or ord(goal_symbol) - ord("A") == source_state
+                or not ord("A") <= goal_symbol[0] < ord("A") + rules.state_count
+                or goal_symbol[0] - ord("A") == source_state
             ):
                 raise ValueError(f"procedural context goal is outside the task alphabet in {split} row {index}")
             forbidden_states = [value - ord("A") for value in actual]
