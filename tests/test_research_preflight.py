@@ -18,6 +18,7 @@ def _fixtures():
         "config_sha256": "abc",
         "device_type": "cuda",
         "profile_steps": 5,
+        "warmup_steps": 2,
         "all_losses_finite": True,
         "all_gradient_norms_finite": True,
         "all_steps_had_nonzero_gradient": True,
@@ -35,7 +36,9 @@ def test_research_preflight_goes_only_with_matching_target_gpu_profile():
     report = assess_preflight(config, dataset, profile, "abc")
     assert report["status"] == "GO"
     assert report["passed_checks"] == report["total_checks"]
-    assert report["estimated_training_hours"] == 2.0 * 10000 / 3600
+    assert report["estimated_optimizer_compute_hours"] == 2.0 * 10000 / 3600
+    assert "Optimizer compute only" in report["runtime_estimate_scope"]
+    assert "lower-bound" in report["note"]
 
 
 def test_research_preflight_rejects_cpu_or_stale_profile():
@@ -46,6 +49,13 @@ def test_research_preflight_rejects_cpu_or_stale_profile():
     assert report["status"] == "NO_GO"
     assert not report["checks"]["actual_cuda_profile"]
     assert not report["checks"]["profile_config_matches"]
+
+def test_research_preflight_rejects_profile_without_warmup():
+    config, dataset, profile = _fixtures()
+    profile["warmup_steps"] = 0
+    report = assess_preflight(config, dataset, profile, "abc")
+    assert report["status"] == "NO_GO"
+    assert not report["checks"]["profile_warmup_steps"]
 
 
 def test_research_preflight_rejects_missing_provenance_and_low_gradient():

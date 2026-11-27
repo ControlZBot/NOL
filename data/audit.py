@@ -62,6 +62,7 @@ def audit_dataset(root, *, min_source_documents=3, require_all_splits=True, requ
     if len(set(source_digests)) != len(source_digests):
         raise ValueError("duplicate source document content hashes in manifest")
     source_by_path = {row["path"]: row for row in source_docs}
+    source_by_hash = {row["sha256"]: row for row in source_docs}
     source_hashes = set(source_digests)
     for left, right in (("train", "validation"), ("train", "test"), ("validation", "test")):
         if split_sets.get(left, set()) & split_sets.get(right, set()):
@@ -130,6 +131,25 @@ def audit_dataset(root, *, min_source_documents=3, require_all_splits=True, requ
                     raise ValueError(f"first-divergence policy requires exactly one negative position per sample in {split}")
                 if int(row.get("first_divergence_position", -1)) != int(positions[0]):
                     raise ValueError(f"first-divergence metadata does not match mask in {split}")
+                if require_source_provenance:
+                    required_fields = ("source_normalized_sha256", "clean_prefix_sha256", "original_byte", "negative_byte")
+                    missing_fields = [field for field in required_fields if field not in row]
+                    if missing_fields:
+                        raise ValueError(f"missing counterfactual provenance fields in {split}: {missing_fields}")
+                    source_record = source_by_hash[row["source_sha256"]]
+                    if row["source_normalized_sha256"] != source_record.get("normalized_sha256"):
+                        raise ValueError(f"normalized source hash mismatch in {split}")
+                    position = int(positions[0])
+                    observed_negative = int(tokens[sample_index, position + 1])
+                    if int(row["negative_byte"]) != observed_negative:
+                        raise ValueError(f"negative byte metadata does not match token array in {split}")
+                    if not (0 <= int(row["original_byte"]) <= 255 and 0 <= int(row["negative_byte"]) <= 255):
+                        raise ValueError(f"counterfactual byte outside byte vocabulary in {split}")
+                    if int(row["original_byte"]) == int(row["negative_byte"]):
+                        raise ValueError(f"marked negative byte is not different from source byte in {split}")
+                    prefix_digest = str(row["clean_prefix_sha256"])
+                    if len(prefix_digest) != 64 or any(ch not in "0123456789abcdef" for ch in prefix_digest.lower()):
+                        raise ValueError(f"invalid clean-prefix SHA-256 in {split}")
             if row.get("corruption_family") == "splice":
                 donor_hash = row.get("donor_sha256")
                 if donor_hash not in source_hashes:

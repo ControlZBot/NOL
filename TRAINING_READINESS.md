@@ -4,7 +4,7 @@
 
 The NOL software path is implemented and has passed its current CPU validation:
 
-- 69 automated tests pass.
+- 71 automated tests pass in the v0.13 source bundle.
 - Python compilation passes.
 - The 99,761,664-parameter target configuration is verified.
 - A 20-step CPU smoke run completed with a reduced model and synthetic fixture documents. It exercised data preparation, auditing, optimizer updates, validation, checkpoint creation, and final test reporting.
@@ -21,12 +21,12 @@ This change improves context alignment but does not establish semantic invalidit
 
 ## What is still required
 
-1. **Rights-reviewed source corpus.** At least 30 independent documents are required by the target config. The current 31-title candidate register has zero completed rights reviews. Each exact edition and its contributors must be reviewed for the intended jurisdiction; a catalog or US public-domain label is not sufficient.
-2. **Completed source manifest.** Every selected text needs its source URL, access date, rights status, reviewer role, review date, jurisdiction, and evidence in sources.csv.
-3. **Research dataset.** Prepare the 1,024-byte dataset with --negative_position_policy first_divergence, then pass the strict data.audit gate. The audit must report reviewed provenance and document-level split integrity.
-4. **Target accelerator profile.** Run the exact 99.76M target config for at least five optimizer steps on the selected accelerator. For the primary CUDA path, the profile must have finite losses and gradients, nonzero gradients, matching config hash, and measured memory headroom.
+1. **Target GPU profile (corpus-independent).** Run the exact target configuration in Kaggle profile mode. The profiler performs two warmup steps followed by at least five measured optimizer steps. Record actual device, memory headroom, throughput, finite losses, and nonzero gradients. This can be completed before source data is prepared.
+2. **Rights-reviewed source corpus.** At least 30 independent documents are required by the target config. The current 31-title candidate register has zero completed rights reviews. Each exact edition and its contributors must be reviewed for the intended jurisdiction; a catalog or US public-domain label is not sufficient.
+3. **Completed source manifest.** Every selected text needs its source URL, access date, rights status, reviewer role, review date, jurisdiction, and evidence in sources.csv.
+4. **Research dataset.** Prepare the 1,024-byte dataset with --negative_position_policy first_divergence, then pass the strict data.audit gate. The audit must report reviewed provenance and document-level split integrity.
 5. **Real-corpus smoke and recovery.** Run a short job using the prepared corpus, verify validation and diagnostics, save a checkpoint, resume it, and confirm the run contract matches.
-6. **Full-run estimate.** Use measured optimizer-step time and the intended runtime limits to determine whether the 10,000-step run can complete and how checkpoints will be preserved.
+6. **Full-run estimate.** Use measured optimizer-step time for a compute-only lower bound, then separately measure or budget validation, checkpoint serialization, data loading, startup, and accelerator-session interruptions before deciding whether the 10,000-step run can complete.
 
 ## Baseline target configuration
 
@@ -50,11 +50,11 @@ A genuinely different multi-negative experiment still requires a representation 
 
 ## Go / no-go sequence
 
+- [ ] Run the corpus-independent 2-warmup + 5-measured-step CUDA target profile and confirm memory headroom.
 - [ ] Complete source rights review with an adult reviewer and create the reviewed manifest.
 - [ ] Prepare the research dataset with --negative_position_policy first_divergence.
 - [ ] Pass data.audit with strict provenance enabled.
 - [ ] Upload the project archive and reviewed dataset to the training environment.
-- [ ] Complete the 5-step target accelerator profile and confirm memory headroom.
 - [ ] Run a short real-corpus training and checkpoint-resume test.
 - [ ] Pass tools/research_preflight.py.
 - [ ] Start the 10,000-step baseline and preserve checkpoints, metrics, and test reports.

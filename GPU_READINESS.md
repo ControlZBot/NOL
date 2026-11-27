@@ -2,14 +2,14 @@
 
 ## Priority
 
-Kaggle CUDA GPU is the primary NOL-100 training route. The current trainer uses one CUDA GPU per run (multi-GPU DDP is not implemented yet) because GPU sessions are generally more accessible than queued TPU sessions. TPU v5e-8 remains a secondary acceleration route and must not block GPU work.
+Kaggle CUDA GPU is the primary NOL-100 training route. The current trainer uses one CUDA GPU per run; multi-GPU DDP is not implemented. TPU v5e-8 remains optional because its current implementation is profile-only and eight-core training is not implemented. TPU work must not block the CUDA baseline.
 
 ## GPU release gate
 
 1. Enable a Kaggle GPU and verify `torch.cuda.is_available()` and the actual device name.
-2. Run the exact 99,761,664-parameter target profile for at least five optimizer steps with the configured gradient accumulation.
+2. Run the exact 99,761,664-parameter target profile with two warmup steps followed by at least five measured optimizer steps, using the configured gradient accumulation.
 3. Require finite losses, finite nonzero gradients, matching config fingerprint, and measured memory headroom.
-4. Estimate the 10,000-step run duration from measured optimizer-step time, including validation/checkpoint overhead.
+4. Calculate the optimizer-compute lower bound from measured step time. Separately measure or budget validation, checkpoint serialization, data loading, startup, and session interruptions; the profile does not include those costs.
 5. Run a short real-corpus training/resume test before the full run.
 
 Command:
@@ -19,7 +19,7 @@ python tools/profile_train.py --config configs/nol100.yaml --steps 5 --require_c
 python tools/research_preflight.py --config configs/nol100.yaml --data_dir datasets/nol_negative --profile_report profile_report.json
 ```
 
-A profile on a smaller model or CPU cannot pass the full-scale gate. No accelerator profile is claimed until it has actually run on hardware.
+The Kaggle notebook defaults to profile mode, so this check can be completed before any corpus is uploaded. The preflight runtime estimate is optimizer compute only and must not be presented as end-to-end wall-clock duration. A profile on a smaller model or CPU cannot pass the full-scale gate. No accelerator profile is claimed until it has actually run on hardware.
 
 ## Memory caveat
 

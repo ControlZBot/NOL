@@ -102,11 +102,7 @@ def main():
     mask[:, :, 0] = True
     objective = config.get("objective", {"name": "log_probability_margin"})
 
-    durations = []
-    losses = []
-    gradient_norms = []
-    active_fractions = []
-    for _ in range(args.steps):
+    def optimizer_step():
         if device.type == "cuda":
             torch.cuda.synchronize()
         started = time.perf_counter()
@@ -138,11 +134,33 @@ def main():
         scaler.update()
         if device.type == "cuda":
             torch.cuda.synchronize()
-        durations.append(time.perf_counter() - started)
-        losses.append(sum(step_losses) / len(step_losses))
-        gradient_norms.append(float(torch.as_tensor(grad_norm).detach().float().cpu()))
-        if step_active:
-            active_fractions.append(sum(step_active) / len(step_active))
+        elapsed = time.perf_counter() - started
+        return (
+            elapsed,
+            sum(step_losses) / len(step_losses),
+            float(torch.as_tensor(grad_norm).detach().float().cpu()),
+            sum(step_active) / len(step_active) if step_active else None,
+        )
+
+    # Exclude first-use kernel/allocator initialization from steady-state timing.
+    warmup_steps = max(2, int(train_cfg.get("profile_warmup_steps", 2)))
+    for _ in range(warmup_steps):
+        optimizer_step()
+    if device.type == "cuda":
+        torch.cuda.synchronize()
+        torch.cuda.reset_peak_memory_stats(device)
+
+    durations = []
+    losses = []
+    gradient_norms = []
+    active_fractions = []
+    for _ in range(args.steps):
+        elapsed, loss_value, gradient_norm, active_fraction = optimizer_step()
+        durations.append(elapsed)
+        losses.append(loss_value)
+        gradient_norms.append(gradient_norm)
+        if active_fraction is not None:
+            active_fractions.append(active_fraction)
 
     mean_seconds = sum(durations) / len(durations)
     effective_batch = batch_size * accumulation
@@ -160,6 +178,7 @@ def main():
         "effective_sequences_per_optimizer_step": effective_batch,
         "sequence_length": seq_len,
         "profile_steps": args.steps,
+        "warmup_steps": warmup_steps,
         "objective": objective,
         "mean_optimizer_step_seconds": mean_seconds,
         "mean_microbatch_seconds": mean_seconds / accumulation,
