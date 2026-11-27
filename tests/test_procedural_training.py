@@ -133,7 +133,7 @@ def test_procedural_dataset_rejects_a_label_that_violates_its_rule(tmp_path):
         "\n".join(json.dumps(item, sort_keys=True) for item in metadata) + "\n"
     )
     np.save(tmp_path / "negative_class_ids_train.npy", ids)
-    with pytest.raises(ValueError, match="violates no rule"):
+    with pytest.raises(ValueError, match="forbidden set is incomplete"):
         ProceduralNegativeDataset(tmp_path, "train")
 
 
