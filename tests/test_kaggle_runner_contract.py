@@ -39,7 +39,11 @@ def test_kaggle_api_key_is_scoped_to_credential_setup_step():
     assert "KAGGLE_KEY" not in job.get("env", {})
     credential_step = next(step for step in job["steps"] if step["name"] == "Configure Kaggle credentials")
     assert credential_step["env"]["KAGGLE_KEY"] == "${{ secrets.KAGGLE_KEY }}"
+    assert credential_step["env"]["KAGGLE_API_TOKEN"] == "${{ secrets.KAGGLE_API_TOKEN }}"
     assert credential_step["env"]["KAGGLE_USERNAME"] == "${{ secrets.KAGGLE_USERNAME }}"
+    workflow_text = (ROOT / ".github" / "workflows" / "kaggle-runner.yml").read_text(encoding="utf-8")
+    assert 'access_token' in workflow_text
+    assert 'KAGGLE_API_TOKEN' in workflow_text
 
 
 def test_full_target_run_requires_explicit_confirmation():
