@@ -2,12 +2,12 @@
 
 ## Priority
 
-Kaggle CUDA GPU is the primary NOL-100 training route. The current trainer uses one CUDA GPU per run; multi-GPU DDP is not implemented. TPU v5e-8 remains optional because its current implementation is profile-only and eight-core training is not implemented. TPU work must not block the CUDA baseline.
+Kaggle CUDA GPU is the primary NOL target training route. The current trainer uses one CUDA GPU per run; multi-GPU DDP is not implemented. TPU v5e-8 remains optional because its current implementation is profile-only and eight-core training is not implemented. TPU work must not block the CUDA baseline.
 
 ## GPU release gate
 
 1. Enable a Kaggle GPU and verify `torch.cuda.is_available()` and the actual device name.
-2. Run the exact 99,761,664-parameter target profile with two warmup steps followed by at least five measured optimizer steps, using the configured gradient accumulation.
+2. Run the exact 115,271,536-parameter target profile with two warmup steps followed by at least five measured optimizer steps, using the configured gradient accumulation.
 3. Require finite losses, finite nonzero gradients, matching config fingerprint, and measured memory headroom.
 4. Calculate the optimizer-compute lower bound from measured step time. Separately measure or budget validation, checkpoint serialization, data loading, startup, and session interruptions; the profile does not include those costs.
 5. Run a short real-corpus training/resume test before the full run.
@@ -24,3 +24,6 @@ The Kaggle notebook defaults to profile mode, so this check can be completed bef
 ## Memory caveat
 
 The target uses batch 1, sequence length 1,024, gradient accumulation 8, and activation checkpointing. The disposable profile uses the same model/config/optimizer schedule but synthetic inputs. An OOM is a valid result: record it, then investigate microbatch, precision, checkpointing, or optimizer-state memory without silently changing the target contract.
+
+
+The unified constraint-field extension adds causal auxiliary computations to every NCFN layer. The updated target profile must use the current `configs/nol100.yaml` and must not reuse throughput or memory measurements from the earlier 99,761,664-parameter baseline. Curriculum and gradient-diagnostic overhead are also included in the current training configuration.
