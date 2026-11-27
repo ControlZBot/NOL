@@ -153,7 +153,8 @@ class ProceduralNegativeDataset(Dataset):
         )
 
 
-def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=None):
+def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=None, mass_budget: float = 0.01):
+    """Evaluate constraint satisfaction and output collapse at the constrained final position."""
     if dataset is None:
         return {"status": "unavailable"}
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=0)
@@ -166,6 +167,10 @@ def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=Non
     legal_mass_sum = 0.0
     out_of_alphabet_mass_sum = 0.0
     illegal_in_alphabet_mass_sum = 0.0
+    top1_legal_sum = 0.0
+    top1_confidence_sum = 0.0
+    legal_class_count_sum = 0.0
+    loss_sum = 0.0
     batches = 0
     sample_offset = 0
     with _temporary_eval_mode(model), torch.no_grad():
@@ -186,9 +191,13 @@ def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=Non
             if valid_mass.numel():
                 mass_sum += float(valid_mass.sum())
                 max_mass = max(max_mass, float(valid_mass.max()))
-                active_sum += float((valid_mass > 0.01).float().sum())
+                active_sum += float((valid_mass > mass_budget).float().sum())
                 position_count += valid_mass.numel()
                 negative_count += int(mask.sum())
+                loss = sparse_negative_set_mass_loss(
+                    logits, ids, mask, mass_budget=mass_budget
+                ).loss
+                loss_sum += float(loss) * valid_mass.numel()
                 if probabilities.shape[-1] != 256:
                     raise ValueError("procedural byte evaluation requires a 256-class output head")
                 legal_mask = torch.zeros(
@@ -209,32 +218,37 @@ def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=Non
                 illegal_in_alphabet_mass = (
                     1.0 - legal_mass - out_of_alphabet_mass
                 ).clamp_min(0.0)
+                top1_ids = final_probabilities.argmax(dim=-1)
+                top1_is_legal = legal_mask.gather(1, top1_ids[:, None]).squeeze(1)
                 legal_mass_sum += float(legal_mass.sum())
                 out_of_alphabet_mass_sum += float(out_of_alphabet_mass.sum())
                 illegal_in_alphabet_mass_sum += float(illegal_in_alphabet_mass.sum())
+                top1_legal_sum += float(top1_is_legal.float().sum())
+                top1_confidence_sum += float(final_probabilities.max(dim=-1).values.sum())
+                legal_class_count_sum += float(legal_mask.sum(dim=-1).float().sum())
+                final_entropy = -(
+                    final_probabilities * final_probabilities.clamp_min(1e-12).log()
+                ).sum(dim=-1)
+                entropy_sum += float(final_entropy.sum())
             sample_offset += tokens.shape[0]
-            entropy_sum += float((-(probabilities * probabilities.clamp_min(1e-12).log()).sum(-1)).mean())
             batches += 1
+    denominator = position_count or 1
     return {
-        "mean_forbidden_set_mass": mass_sum / position_count if position_count else float("nan"),
+        "mean_negative_set_loss": loss_sum / denominator if position_count else float("nan"),
+        "mean_forbidden_set_mass": mass_sum / denominator if position_count else float("nan"),
         "max_forbidden_set_mass": max_mass,
-        "active_fraction_over_1pct": active_sum / position_count if position_count else float("nan"),
+        "active_fraction_over_budget": active_sum / denominator if position_count else float("nan"),
         "negative_positions": position_count,
         "explicit_negative_class_count": negative_count,
-        "mean_legal_state_mass": legal_mass_sum / position_count if position_count else float("nan"),
-        "mean_illegal_in_alphabet_mass": (
-            illegal_in_alphabet_mass_sum / position_count if position_count else float("nan")
-        ),
-        "mean_out_of_alphabet_mass": (
-            out_of_alphabet_mass_sum / position_count if position_count else float("nan")
-        ),
-        # Backward-compatible name retained for consumers of the first report.
-        "mean_non_state_alphabet_mass": (
-            out_of_alphabet_mass_sum / position_count if position_count else float("nan")
-        ),
-        "output_entropy_nats": entropy_sum / batches if batches else float("nan"),
+        "mean_legal_state_mass": legal_mass_sum / denominator if position_count else float("nan"),
+        "mean_illegal_in_alphabet_mass": illegal_in_alphabet_mass_sum / denominator if position_count else float("nan"),
+        "mean_out_of_alphabet_mass": out_of_alphabet_mass_sum / denominator if position_count else float("nan"),
+        "mean_non_state_alphabet_mass": out_of_alphabet_mass_sum / denominator if position_count else float("nan"),
+        "top1_legal_rate": top1_legal_sum / denominator if position_count else float("nan"),
+        "mean_top1_confidence": top1_confidence_sum / denominator if position_count else float("nan"),
+        "mean_legal_class_count": legal_class_count_sum / denominator if position_count else float("nan"),
+        "output_entropy_nats": entropy_sum / denominator if position_count else float("nan"),
     }
-
 
 def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str | None = None):
     config = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))
@@ -249,15 +263,20 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     train_data = ProceduralNegativeDataset(data_root, "train")
     validation = ProceduralNegativeDataset(data_root, "validation")
     test = ProceduralNegativeDataset(data_root, "test")
-    datasets = {"train": train_data, "validation": validation, "test": test}
+    held_out_test = ProceduralNegativeDataset(data_root, "held_out_test")
+    datasets = {
+        "train": train_data, "validation": validation, "test": test,
+        "held_out_test": held_out_test,
+    }
     for split, dataset in datasets.items():
         declared = manifest.get("splits", {}).get(split)
         if declared is None or int(declared.get("samples", -1)) != len(dataset):
             raise ValueError(f"procedural manifest sample count mismatch in {split}")
-    for left, right in (("train", "validation"), ("train", "test"), ("validation", "test")):
-        overlap = datasets[left].rule_signatures & datasets[right].rule_signatures
-        if overlap:
-            raise ValueError(f"procedural rule-signature leakage between {left} and {right}")
+    for split in ("validation", "test"):
+        if datasets[split].rule_signatures != train_data.rule_signatures:
+            raise ValueError(f"{split} must reuse training rule signatures for in-distribution evaluation")
+    if train_data.rule_signatures & held_out_test.rule_signatures:
+        raise ValueError("held_out_test must contain only unseen rule signatures")
     sequence_length = int(train_data.tokens.shape[1])
     if model_config.max_seq_len != sequence_length:
         raise ValueError(f"model max_seq_len={model_config.max_seq_len} but data length={sequence_length}")
@@ -303,7 +322,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     manifest_hash = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
     dataset_file_hashes = {
         f"{split}/{filename}": sha256_file(data_root / filename)
-        for split in ("train", "validation", "test")
+        for split in ("train", "validation", "test", "held_out_test")
         for filename in (
             f"tokens_{split}.npy",
             f"negative_class_ids_{split}.npy",
@@ -317,6 +336,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         "train_samples": len(train_data),
         "validation_samples": len(validation),
         "test_samples": len(test),
+        "held_out_test_samples": len(held_out_test),
         "sequence_length": sequence_length,
         "model": config["model"],
         "objective": objective,
@@ -349,6 +369,12 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     accumulation = int(training.get("grad_accum", 1))
     warmup = max(0, int(training.get("warmup_steps", 0)))
     eval_every = int(training.get("eval_every", 0))
+    starting_metrics = {
+        "train": evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget),
+        "validation": evaluate_procedural(model, validation, batch_size, device, mass_budget=mass_budget),
+        "test_in_distribution": evaluate_procedural(model, test, batch_size, device, mass_budget=mass_budget),
+        "test_held_out_rules": evaluate_procedural(model, held_out_test, batch_size, device, mass_budget=mass_budget),
+    }
     iterator = create_iterator_preserving_rng(loader)
     with metrics_path.open("a", encoding="utf-8") as log:
         for step in range(start_step, max_steps):
@@ -396,7 +422,8 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 "objective": "strict_negative_set_mass",
             }
             if eval_every > 0 and (step + 1) % eval_every == 0:
-                row["validation"] = evaluate_procedural(model, validation, batch_size, device)
+                row["train"] = evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget)
+                row["validation"] = evaluate_procedural(model, validation, batch_size, device, mass_budget=mass_budget)
             log.write(json.dumps(row, sort_keys=True) + "\n")
             log.flush()
             if int(training.get("save_every", 0)) > 0 and (step + 1) % int(training["save_every"]) == 0:
@@ -409,14 +436,30 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         output_dir / "checkpoint_final.pt", model, optimizer, scaler,
         max_steps - 1, config, seed, generator, sampler, data_contract,
     )
+    final_metrics = {
+        "train": evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget),
+        "validation": evaluate_procedural(model, validation, batch_size, device, mass_budget=mass_budget),
+        "test_in_distribution": evaluate_procedural(model, test, batch_size, device, mass_budget=mass_budget),
+        "test_held_out_rules": evaluate_procedural(model, held_out_test, batch_size, device, mass_budget=mass_budget),
+    }
+    history = [
+        json.loads(line) for line in metrics_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
     test_report = {
         "evaluation_only": True,
         "used_for_checkpoint_selection": False,
-        "metrics": evaluate_procedural(model, test, batch_size, device),
+        "starting_metrics": starting_metrics,
+        "training_history": history,
+        "metrics": final_metrics,
     }
     (output_dir / "test_report.json").write_text(json.dumps(test_report, indent=2), encoding="utf-8")
     (output_dir / "data_contract.json").write_text(json.dumps(data_contract, indent=2), encoding="utf-8")
-    return {"status": "completed", "device": str(device), "steps": max_steps, "test": test_report["metrics"]}
+    return {
+        "status": "completed", "device": str(device), "steps": max_steps,
+        "test": final_metrics["test_held_out_rules"],
+        "in_distribution_test": final_metrics["test_in_distribution"],
+    }
 
 
 def main():
