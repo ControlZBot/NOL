@@ -30,3 +30,27 @@ def test_stateful_sampler_starts_new_permutation_after_epoch():
     assert sorted(first_epoch) == list(range(9))
     assert sorted(second_epoch) == list(range(9))
     assert first_epoch != second_epoch
+
+
+def test_constraint_curriculum_progressively_admits_harder_rows_and_resumes():
+    from training.sampler import ConstraintCurriculumSampler
+    dataset = list(range(10))
+    difficulty = list(range(10))
+    generator = torch.Generator().manual_seed(17)
+    sampler = ConstraintCurriculumSampler(
+        dataset, difficulty, generator, initial_fraction=0.3
+    )
+    iterator = iter(sampler)
+    first = next(iterator)
+    state = sampler.state_dict()
+    expected_remaining = list(iterator)
+    restored = ConstraintCurriculumSampler(
+        dataset, difficulty, torch.Generator().manual_seed(999), initial_fraction=0.3
+    )
+    restored.load_state_dict(state)
+    assert list(iter(restored)) == expected_remaining
+    assert first in {0, 1, 2}
+    assert all(index in {0, 1, 2} for index in [first] + expected_remaining)
+    sampler.set_progress(1.0)
+    full_order = list(iter(sampler))
+    assert sorted(full_order) == list(range(10))
