@@ -1,0 +1,67 @@
+name: Import NOL source tree
+
+on:
+  push:
+    branches:
+      - develop
+    paths:
+      - "source-archives/NOL-100-v0.11-source.tar.bz2"
+
+permissions:
+  contents: write
+
+jobs:
+  import-source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: develop
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Extract project files
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path, PurePosixPath
+          import shutil
+          import tarfile
+
+          archive = Path("source-archives/NOL-100-v0.11-source.tar.bz2")
+          with tarfile.open(archive, "r:bz2") as source:
+              for member in source.getmembers():
+                  parts = PurePosixPath(member.name).parts
+                  if not parts or parts[0] != "NOL-100" or ".." in parts or member.name.startswith("/"):
+                      raise RuntimeError(f"Unsafe archive path: {member.name}")
+                  relative = PurePosixPath(*parts[1:])
+                  if not relative.parts or relative.as_posix() in {"README.md", "DEVELOPMENT.md"}:
+                      continue
+                  if not member.isfile():
+                      continue
+                  target = Path(*relative.parts)
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  extracted = source.extractfile(member)
+                  if extracted is None:
+                      raise RuntimeError(f"Unable to extract: {member.name}")
+                  with extracted, target.open("wb") as output:
+                      shutil.copyfileobj(extracted, output)
+          archive.unlink()
+          Path("source-archives").rmdir()
+          Path(".github/workflows/import-nol-source.yml").unlink()
+          PY
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Verify source tree
+        run: |
+          python -m pytest -q
+          python -m compileall -q architecture objectives data training evaluation tools nol tests
+          python tools/check_params.py --config configs/nol100.yaml
+      - name: Commit source tree
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "build: import NOL-100 v0.11 source tree"
+          git push origin develop
