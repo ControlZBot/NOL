@@ -106,6 +106,11 @@ def main():
     config = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
     model_config = ModelConfig(**config["model"])
     training_cfg = config["training"]
+    if config.get("data", {}).get("format") == "procedural_sparse":
+        from training.procedural import train_procedural
+        report = train_procedural(args.config, args.data_dir, args.resume)
+        print(json.dumps({"procedural_training": report}, indent=2))
+        return
     minimum_documents = int(training_cfg.get("min_source_documents", 30))
     dataset_audit = audit_dataset(
         args.data_dir, min_source_documents=minimum_documents,
