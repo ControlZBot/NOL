@@ -45,6 +45,7 @@ class ProceduralNegativeDataset(Dataset):
         if not metadata_path.exists():
             raise FileNotFoundError(f"missing procedural training metadata: {metadata_path.name}")
         records = [json.loads(line) for line in metadata_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.legal_class_ids = []
         if len(records) != len(self.tokens):
             raise ValueError(f"procedural metadata row count mismatch in {split}")
         for index, record in enumerate(records):
@@ -71,6 +72,8 @@ class ProceduralNegativeDataset(Dataset):
                 ),
             )
             source_state = int(record["source_state"])
+            if not 0 <= source_state < rules.state_count:
+                raise ValueError(f"procedural source state outside rule alphabet in {split} row {index}")
             forbidden_states = [value - ord("A") for value in actual]
             if not verify_negative_labels(rules, source_state, forbidden_states):
                 raise ValueError(f"procedural negative label violates no rule in {split} row {index}")
@@ -81,6 +84,10 @@ class ProceduralNegativeDataset(Dataset):
                 raise ValueError(f"procedural rule hash mismatch in {split} row {index}")
             if any(value < ord("A") or value >= ord("A") + rules.state_count for value in actual):
                 raise ValueError(f"procedural forbidden symbol outside state alphabet in {split} row {index}")
+            self.legal_class_ids.append(tuple(
+                ord("A") + state for state in range(rules.state_count)
+                if rules.allows(source_state, state)
+            ))
 
     def __len__(self):
         return int(self.tokens.shape[0])
@@ -103,7 +110,10 @@ def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=Non
     position_count = 0
     negative_count = 0
     entropy_sum = 0.0
+    legal_mass_sum = 0.0
+    non_state_mass_sum = 0.0
     batches = 0
+    sample_offset = 0
     was_training = model.training
     model.eval()
     with torch.no_grad():
@@ -127,6 +137,20 @@ def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=Non
                 active_sum += float((valid_mass > 0.01).float().sum())
                 position_count += valid_mass.numel()
                 negative_count += int(mask.sum())
+                legal_mask = torch.zeros(
+                    (tokens.shape[0], probabilities.shape[-1]),
+                    dtype=torch.bool, device=device,
+                )
+                for local_index in range(tokens.shape[0]):
+                    legal_ids = dataset.legal_class_ids[sample_offset + local_index]
+                    if legal_ids:
+                        legal_mask[local_index, list(legal_ids)] = True
+                final_probabilities = probabilities[:, -1, :]
+                legal_mass = (final_probabilities * legal_mask).sum(dim=-1)
+                non_state_mass = (1.0 - valid_mass - legal_mass).clamp_min(0.0)
+                legal_mass_sum += float(legal_mass.sum())
+                non_state_mass_sum += float(non_state_mass.sum())
+            sample_offset += tokens.shape[0]
             entropy_sum += float((-(probabilities * probabilities.clamp_min(1e-12).log()).sum(-1)).mean())
             batches += 1
     model.train(was_training)
@@ -136,6 +160,8 @@ def evaluate_procedural(model, dataset, batch_size: int, device, max_batches=Non
         "active_fraction_over_1pct": active_sum / position_count if position_count else float("nan"),
         "negative_positions": position_count,
         "explicit_negative_class_count": negative_count,
+        "mean_legal_state_mass": legal_mass_sum / position_count if position_count else float("nan"),
+        "mean_non_state_alphabet_mass": non_state_mass_sum / position_count if position_count else float("nan"),
         "output_entropy_nats": entropy_sum / batches if batches else float("nan"),
     }
 
