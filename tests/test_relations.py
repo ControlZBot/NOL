@@ -30,3 +30,15 @@ def test_relation_closure_does_not_invent_unlicensed_rules():
     assert ("apple", "not_equal", "cat") in result.facts
     assert ("cat", "precedes", "apple") not in result.facts
     assert ("apple", "is_a", "cat") not in result.facts
+
+
+def test_total_order_complement_requires_explicit_distinctness_and_assumption():
+    facts = [
+        ("B", "not_before", "A"),
+        ("A", "not_equal", "B"),
+    ]
+    conservative = derive_constraint_closure(facts)
+    assert ("A", "precedes", "B") not in conservative.facts
+    ordered = derive_constraint_closure(facts, total_order=True)
+    assert ("A", "precedes", "B") in ordered.facts
+    assert any(item.rule == "total_order_complement" for item in ordered.derived)
