@@ -71,3 +71,12 @@ The next bounded experiment changes only the objective geometry. The proposed `n
 against the log-odds threshold implied by the same `mass_budget`. Its zero-loss boundary is mathematically the same forbidden-mass budget, but its group-normalized gradient does not vanish merely because the global softmax has saturated on a forbidden class. It still uses only explicit negative labels and their unmarked complement; it adds no positive target, cross-entropy, reward, or solution-path supervision.
 
 The code adds a regression test comparing gradients at a deliberately saturated example, plus top-1 class-distribution metrics to expose any remaining output collapse. This is a hypothesis to test, not a claim that the new objective will solve the task. The next GPU run should be a matched 300-step objective comparison on the same synthetic splits. Do not start it until the updated CI passes and the user explicitly authorizes another GPU run.
+
+
+## Follow-up audit findings
+
+The archived run report for run 46056112199 confirms the saturation mechanism quantitatively. With the old set-mass objective, the global gradient norm fell from 0.4818 at step 0 to 0.00130 at step 9 and approximately 0.00010 by step 19, while the evaluated forbidden mass remained about 87.5% on train and 87.0% on validation. The loss oscillated between approximately 4.03 and 4.61 because most examples were fully saturated while a smaller subset had reached the zero-loss region. This is stronger evidence for gradient starvation than the final metrics alone.
+
+A separate evaluation-design issue was found: two of the held-out rule signatures introduced parity-gating semantics that never appeared in training. Those cases were not fair tests of recombining known rule features. The held-out set now uses unseen step-size combinations within the same rule grammar, leaving parity as a future separately trained-and-held-out operator experiment.
+
+The procedural trainer now rejects zero-gradient steps and records AMP scale/update status. Regression coverage also exercises the 254-forbidden/2-unmarked saturated case and checks that a real NCFN negative-only backward pass reaches the embedding, local field, prefix memory, inhibitory stream, unified constraint field, field projection, feed-forward path, and final normalization.
