@@ -90,3 +90,37 @@ def indexed_negative_set_mass_loss(
     if positions.any():
         class_mask[positions] = F.one_hot(targets[positions], num_classes=logits.shape[-1]).bool()
     return negative_set_mass_loss(logits, class_mask, mass_budget=mass_budget)
+
+
+
+def sparse_negative_set_mass_loss(
+    logits: torch.Tensor,
+    negative_class_ids: torch.Tensor,
+    negative_id_mask: torch.Tensor,
+    *,
+    mass_budget: float = 0.01,
+) -> NegativeSetStats:
+    """Sparse multi-negative adapter for [B,T,K] forbidden byte IDs.
+
+    Only explicitly listed IDs contribute. Padding IDs are ignored by the
+    boolean mask and are never interpreted as positive or negative labels.
+    """
+    if negative_class_ids.shape != negative_id_mask.shape:
+        raise ValueError("negative_class_ids and negative_id_mask must match")
+    if negative_class_ids.ndim != logits.ndim:
+        raise ValueError("sparse IDs must have shape [batch, time, negatives]")
+    if negative_class_ids.shape[:-1] != logits.shape[:-1]:
+        raise ValueError("sparse IDs must align with logits batch/time dimensions")
+    if negative_id_mask.dtype != torch.bool:
+        raise TypeError("negative_id_mask must be boolean")
+    ids = negative_class_ids.to(device=logits.device, dtype=torch.long)
+    mask = negative_id_mask.to(device=logits.device)
+    if bool(mask.any()) and bool(((ids[mask] < 0) | (ids[mask] >= logits.shape[-1])).any()):
+        raise ValueError("a marked negative class ID is outside the output vocabulary")
+    class_mask = torch.zeros_like(logits, dtype=torch.bool)
+    if bool(mask.any()):
+        batch, time, width = logits.shape
+        rows = torch.arange(batch, device=logits.device)[:, None, None].expand_as(ids)
+        cols = torch.arange(time, device=logits.device)[None, :, None].expand_as(ids)
+        class_mask[rows[mask], cols[mask], ids[mask]] = True
+    return negative_set_mass_loss(logits, class_mask, mass_budget=mass_budget)
