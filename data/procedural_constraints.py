@@ -91,11 +91,51 @@ def verify_path(rules: TransitionRules, path: Iterable[int], goal: int) -> bool:
     )
 
 
+def shortest_path_next_states(
+    rules: TransitionRules, source: int, goal: int
+) -> tuple[int, ...]:
+    """Return every legal successor that preserves a shortest route to goal.
+
+    Distances are computed by traversing the directed transition graph backward.
+    This makes the goal part of the constraint: a rule-legal move that increases
+    the remaining shortest-path distance is forbidden for this task.
+    """
+    if not (0 <= source < rules.state_count and 0 <= goal < rules.state_count):
+        return ()
+    distance_to_goal = {goal: 0}
+    queue = [goal]
+    while queue:
+        target = queue.pop(0)
+        next_distance = distance_to_goal[target] + 1
+        for predecessor in range(rules.state_count):
+            if predecessor not in distance_to_goal and rules.allows(predecessor, target):
+                distance_to_goal[predecessor] = next_distance
+                queue.append(predecessor)
+    if source not in distance_to_goal or source == goal:
+        return ()
+    remaining = distance_to_goal[source]
+    return tuple(
+        candidate for candidate in range(rules.state_count)
+        if rules.allows(source, candidate)
+        and distance_to_goal.get(candidate) == remaining - 1
+    )
+
+
 def verify_negative_labels(
-    rules: TransitionRules, source: int, forbidden_states: Iterable[int]
+    rules: TransitionRules,
+    source: int,
+    forbidden_states: Iterable[int],
+    goal: int | None = None,
 ) -> bool:
-    """Check that every marked state is actually an illegal next transition."""
-    return all(not rules.allows(source, int(candidate)) for candidate in forbidden_states)
+    """Check that every marked state violates the task's next-step constraint."""
+    if goal is None:
+        allowed = {
+            candidate for candidate in range(rules.state_count)
+            if rules.allows(source, candidate)
+        }
+    else:
+        allowed = set(shortest_path_next_states(rules, source, goal))
+    return all(int(candidate) not in allowed for candidate in forbidden_states)
 
 
 def _rule_splits() -> dict[str, list[TransitionRules]]:
@@ -173,8 +213,10 @@ def generate_tasks(*, seed: int = 1337, per_rule: int = 12) -> dict[str, list[Co
             pair_offsets[signature] += per_rule
             for sample_index, (start, goal) in enumerate(selected_pairs):
                 path = _shortest_path(rules, start, goal)
-                legal = tuple(i for i in range(rules.state_count) if rules.allows(start, i))
-                forbidden = tuple(i for i in range(rules.state_count) if not rules.allows(start, i))
+                legal = shortest_path_next_states(rules, start, goal)
+                if not legal:
+                    raise RuntimeError("generated reachable task has no shortest-path next state")
+                forbidden = tuple(i for i in range(rules.state_count) if i not in legal)
                 step_a = rules.step_sizes[0]
                 step_b = rules.step_sizes[1] if len(rules.step_sizes) > 1 else 0
                 even = rules.require_even_source_for_step
@@ -213,7 +255,7 @@ def write_dataset(output_dir: str | Path, *, seed: int = 1337, per_rule: int = 1
     root.mkdir(parents=True, exist_ok=True)
     tasks = generate_tasks(seed=seed, per_rule=per_rule)
     summary = {
-        "version": "procedural-constraints-v1",
+        "version": "procedural-goal-constraints-v2",
         "seed": seed,
         "input_vocab_size": 257,
         "output_vocab_size": 256,
@@ -245,7 +287,8 @@ def write_dataset(output_dir: str | Path, *, seed: int = 1337, per_rule: int = 1
                     "task_id": task.task_id,
                     "context": task.context,
                     "forbidden_next_byte_ids": list(forbidden),
-                    "negative_label_rule": "complement_of_explicit_transition_rule",
+                    "negative_label_rule": "complement_of_shortest_path_next_states",
+                    "goal_state": task.goal,
                     "rules": asdict(task.rules),
                     "source_state": task.start,
                     "rule_sha256": hashlib.sha256(
