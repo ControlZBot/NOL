@@ -74,3 +74,25 @@ def test_long_training_submission_is_detached_and_collect_mode_is_guarded():
         "Verify Kaggle run completed before collecting"
     ]["run"]
 
+
+
+def test_kaggle_runner_waits_for_and_verifies_exact_source_bundle():
+    workflow_text = (ROOT / ".github" / "workflows" / "kaggle-runner.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(workflow_text)
+    steps = workflow["jobs"]["run"]["steps"]
+    names = [step["name"] for step in steps]
+    assert names.index("Publish or update private source dataset") < names.index("Select bounded experiment and prepare Kaggle notebook")
+    assert "kaggle datasets status \"$DATASET_ID\" --format json" in workflow_text
+    assert "Verified Kaggle source dataset is ready before kernel submission." in workflow_text
+    assert "BUILD_INFO.json" in workflow_text
+    assert "GITHUB_SHA" in workflow_text
+
+    notebook = json.loads((ROOT / "notebooks" / "kaggle_train.ipynb").read_text(encoding="utf-8"))
+    code = "\\n".join(
+        "".join(cell.get("source", []))
+        for cell in notebook["cells"]
+        if cell.get("cell_type") == "code"
+    )
+    assert "EXPECTED_SOURCE_SHA = 'LOCAL_SOURCE_SHA'" in code
+    assert "Mounted NOL source bundle SHA mismatch" in code
+    assert "BUILD_INFO.json" in code
