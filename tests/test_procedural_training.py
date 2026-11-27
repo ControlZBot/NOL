@@ -127,3 +127,16 @@ def test_procedural_dataset_rejects_out_of_range_source_state(tmp_path):
     )
     with pytest.raises(ValueError, match="source state outside"):
         ProceduralNegativeDataset(tmp_path, "train")
+
+
+
+def test_procedural_dataset_rejects_context_rule_mismatch(tmp_path):
+    write_dataset(tmp_path, seed=24, per_rule=2)
+    metadata_path = tmp_path / "constraints_train.jsonl"
+    metadata = [json.loads(line) for line in metadata_path.read_text().splitlines()]
+    metadata[0]["source_state"] = (metadata[0]["source_state"] + 1) % 12
+    metadata_path.write_text(
+        "\n".join(json.dumps(item, sort_keys=True) for item in metadata) + "\n"
+    )
+    with pytest.raises(ValueError, match="context does not encode"):
+        ProceduralNegativeDataset(tmp_path, "train")
