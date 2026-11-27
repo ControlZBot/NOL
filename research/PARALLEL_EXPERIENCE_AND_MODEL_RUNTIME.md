@@ -35,7 +35,7 @@ Retrieval is advisory. The receiving worker must check whether assumptions and d
 
 The initial SQLite-WAL implementation in `training/experience_memory.py` is external episodic storage, not learned neural memory and not yet a complete runtime integration.
 
-Memory retrieval must not silently enter the optimizer as positive supervision in a strict-negative experiment. Any later use of retrieved experiences as optimizer targets or reward signals must be explicitly declared in the experiment profile.
+Memory retrieval is runtime context only in the current first-model plan. It must not enter the optimizer as a positive target, reward, or hidden supervision signal. The current learning boundary is strict negative-only.
 
 ## 3. NAPS integration
 
@@ -82,7 +82,7 @@ The model remains a language model. These mechanisms change how it processes and
 
 Pure negative constraints generally underdetermine a unique answer: many outputs may avoid all known forbidden outcomes. Search, memory, and inference can reduce uncertainty without adding positive training targets, but they do not remove this limitation.
 
-The first-model training framework remains strictly negative-only. The unified framework may compare multiple explicitly declared negative-only objective families, including local forbidden-continuation penalties, multi-negative set constraints, sequence-level forbidden-pattern constraints, relational constraint penalties, and NAPS trajectory-exclusion experiments. Each signal must be traceable to an explicitly forbidden outcome or violated constraint; positive next-byte targets, positive cross-entropy, and reward-based success signals are excluded from the current first-model plan.
+The first-model training framework remains strictly negative-only. The unified framework may compare multiple explicitly declared negative-only objective families, including local forbidden-continuation penalties, unlikelihood, multi-negative set constraints, sequence-level forbidden-pattern constraints, relational constraint penalties, and NAPS trajectory-exclusion experiments. Each signal must be traceable to an explicitly forbidden outcome or violated constraint. Positive next-byte targets, positive cross-entropy, reward-based success signals, and hybrid objectives are outside the current NOL plan.
 
 ## 7. Required experiments
 
