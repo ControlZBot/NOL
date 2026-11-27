@@ -1,0 +1,36 @@
+name: NOL software checks
+
+on:
+  push:
+    branches:
+      - develop
+  pull_request:
+    branches:
+      - main
+      - develop
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run tests
+        run: python -m pytest -q
+      - name: Compile Python modules
+        run: python -m compileall -q architecture objectives data training evaluation tools nol tests
+      - name: Verify target architecture
+        run: python tools/check_params.py --config configs/nol100.yaml
+      - name: Validate Kaggle notebook
+        run: python -c "import json; json.load(open('notebooks/kaggle_train.ipynb', encoding='utf-8')); print('Notebook JSON is valid')"
