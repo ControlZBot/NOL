@@ -266,6 +266,12 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         metrics_path.write_text("\n".join(retained) + ("\n" if retained else ""), encoding="utf-8")
 
     max_steps = int(training["max_steps"])
+    if max_steps < 1:
+        raise ValueError("max_steps must be positive")
+    if start_step > max_steps:
+        raise ValueError(
+            f"checkpoint resumes at step {start_step}, beyond configured max_steps={max_steps}"
+        )
     accumulation = max(1, int(training.get("grad_accum", 1)))
     warmup = max(0, int(training.get("warmup_steps", 0)))
     eval_every = int(training.get("eval_every", 0))
