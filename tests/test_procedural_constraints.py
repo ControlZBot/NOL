@@ -95,3 +95,30 @@ def test_heldout_rules_recombine_seen_rule_grammar_without_new_operators():
     assert all(rule.require_even_source_for_step is None for rule in train_rules)
     assert all(rule.require_even_source_for_step is None for rule in heldout_rules)
     assert {rule.state_count for rule in heldout_rules} == {16}
+
+
+def test_training_split_can_expand_without_reusing_evaluation_contexts(tmp_path):
+    summary = write_dataset(
+        tmp_path, seed=52, per_rule=32, train_per_rule=64
+    )
+    assert summary["splits"]["train"]["samples"] == 6 * 64
+    assert summary["splits"]["validation"]["samples"] == 6 * 32
+    assert summary["splits"]["test"]["samples"] == 6 * 32
+    assert summary["splits"]["held_out_test"]["samples"] == 6 * 32
+
+    contexts = {}
+    for split in ("train", "validation", "test", "held_out_test"):
+        records = [
+            json.loads(line)
+            for line in (tmp_path / f"constraints_{split}.jsonl").read_text().splitlines()
+        ]
+        contexts[split] = {record["context"] for record in records}
+        assert len(contexts[split]) == len(records)
+
+    for left, right in (
+        ("train", "validation"),
+        ("train", "test"),
+        ("validation", "test"),
+        ("train", "held_out_test"),
+    ):
+        assert contexts[left].isdisjoint(contexts[right])
