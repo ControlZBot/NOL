@@ -121,3 +121,24 @@ def test_singleton_pressure_weight_changes_negative_gradient_magnitude():
     base_loss.backward()
     weighted_loss.backward()
     assert torch.allclose(logits_b.grad, logits_a.grad * 2.0, atol=1e-6)
+
+
+
+def test_marked_negative_target_outside_vocabulary_is_rejected():
+    import pytest
+    logits = torch.randn(1, 1, 4)
+    targets = torch.tensor([[4]])
+    mask = torch.tensor([[True]])
+    with pytest.raises(ValueError, match="outside the output vocabulary"):
+        masked_log_probability_margin_loss(logits, targets, mask)
+    with pytest.raises(ValueError, match="outside the output vocabulary"):
+        masked_unlikelihood_loss(logits, targets, mask)
+
+
+def test_unlikelihood_rejects_invalid_epsilon():
+    import pytest
+    logits = torch.randn(1, 1, 4)
+    targets = torch.tensor([[1]])
+    mask = torch.tensor([[True]])
+    with pytest.raises(ValueError, match="eps"):
+        masked_unlikelihood_loss(logits, targets, mask, eps=0.0)
