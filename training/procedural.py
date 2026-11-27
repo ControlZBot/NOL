@@ -64,6 +64,7 @@ class ProceduralNegativeDataset(Dataset):
         self.legal_class_ids = []
         self.state_alphabet_ids = []
         self.rule_signatures = set()
+        self.rule_signature_by_sample = []
         self.context_hashes = set()
         if len(records) != len(self.tokens):
             raise ValueError(f"procedural metadata row count mismatch in {split}")
@@ -148,6 +149,7 @@ class ProceduralNegativeDataset(Dataset):
             if record.get("rule_sha256") != expected_hash:
                 raise ValueError(f"procedural rule hash mismatch in {split} row {index}")
             self.rule_signatures.add(expected_hash)
+            self.rule_signature_by_sample.append(expected_hash)
             self.legal_class_ids.append(legal_class_ids)
             self.state_alphabet_ids.append(tuple(
                 ord("A") + state for state in range(rules.state_count)
@@ -222,6 +224,8 @@ def evaluate_procedural(
     legal_mass_values = []
     top1_confidence_values = []
     entropy_values = []
+    calibration_abs_error_sum = 0.0
+    per_rule = {}
     batches = 0
     sample_offset = 0
     with _temporary_eval_mode(model), torch.no_grad():
@@ -282,6 +286,30 @@ def evaluate_procedural(
                 top1_legal_sum += float(top1_is_legal.float().sum())
                 top1_confidence = final_probabilities.max(dim=-1).values
                 top1_confidence_sum += float(top1_confidence.sum())
+                calibration_abs_error_sum += float((top1_confidence - top1_is_legal.float()).abs().sum())
+                # Aggregate diagnostics by exact rule signature. This is evaluation-only
+                # and never feeds gradients, optimizer control, or checkpoint selection.
+                cpu_top1 = top1_ids.detach().cpu().tolist()
+                cpu_correct = top1_is_legal.detach().cpu().tolist()
+                cpu_forbidden = valid_mass.detach().cpu().tolist()
+                cpu_legal = legal_mass.detach().cpu().tolist()
+                cpu_oov = out_of_alphabet_mass.detach().cpu().tolist()
+                for local_index, (predicted, correct, forbidden_value, legal_value, oov_value) in enumerate(
+                    zip(cpu_top1, cpu_correct, cpu_forbidden, cpu_legal, cpu_oov)
+                ):
+                    signature = dataset.rule_signature_by_sample[sample_offset + local_index]
+                    bucket = per_rule.setdefault(signature, {
+                        "samples": 0, "top1_legal_count": 0,
+                        "forbidden_mass_sum": 0.0, "legal_mass_sum": 0.0,
+                        "out_of_alphabet_mass_sum": 0.0,
+                        "top1_class_counts": [0] * 256,
+                    })
+                    bucket["samples"] += 1
+                    bucket["top1_legal_count"] += int(correct)
+                    bucket["forbidden_mass_sum"] += float(forbidden_value)
+                    bucket["legal_mass_sum"] += float(legal_value)
+                    bucket["out_of_alphabet_mass_sum"] += float(oov_value)
+                    bucket["top1_class_counts"][int(predicted)] += 1
                 top1_confidence_values.extend(top1_confidence.detach().cpu().tolist())
                 legal_class_count_sum += float(legal_mask.sum(dim=-1).float().sum())
                 final_entropy = -(
@@ -299,6 +327,19 @@ def evaluate_procedural(
             "p10": float(np.percentile(values, 10)),
             "p50": float(np.percentile(values, 50)),
             "p90": float(np.percentile(values, 90)),
+        }
+    per_rule_report = {}
+    for signature, values in sorted(per_rule.items()):
+        count = values["samples"] or 1
+        class_counts = values["top1_class_counts"]
+        per_rule_report[signature] = {
+            "samples": values["samples"],
+            "top1_legal_rate": values["top1_legal_count"] / count,
+            "mean_forbidden_set_mass": values["forbidden_mass_sum"] / count,
+            "mean_legal_state_mass": values["legal_mass_sum"] / count,
+            "mean_out_of_alphabet_mass": values["out_of_alphabet_mass_sum"] / count,
+            "unique_top1_classes": int(sum(value > 0 for value in class_counts)),
+            "max_top1_class_fraction": max(class_counts) / count,
         }
     return {
         "mean_negative_set_loss": loss_sum / denominator if position_count else float("nan"),
@@ -322,6 +363,8 @@ def evaluate_procedural(
         ),
         "sample_count": position_count,
         "top1_legal_count": int(top1_legal_sum),
+        "top1_confidence_accuracy_gap": calibration_abs_error_sum / denominator if position_count else float("nan"),
+        "per_rule": per_rule_report,
         "forbidden_mass_quantiles": quantiles(forbidden_mass_values),
         "legal_mass_quantiles": quantiles(legal_mass_values),
         "top1_confidence_quantiles": quantiles(top1_confidence_values),
