@@ -99,15 +99,24 @@ def verify_negative_labels(
 
 
 def _rule_splits() -> dict[str, list[TransitionRules]]:
-    # Entire rule signatures are held out, not merely random rows.
+    # First establish whether the objective learns the task at all:
+    # train/validation/test use the same rule signatures but independently
+    # generated examples. A separate held_out_test split measures rule
+    # composition generalization without conflating it with basic learning.
+    seen_rules = [
+        TransitionRules(12, (1, 3)),
+        TransitionRules(12, (2, 5)),
+        TransitionRules(12, (1, 4), 1),
+    ]
     return {
-        "train": [
-            TransitionRules(12, (1, 3)),
-            TransitionRules(12, (2, 5)),
-            TransitionRules(12, (1, 4), 1),
+        "train": seen_rules,
+        "validation": seen_rules,
+        "test": seen_rules,
+        "held_out_test": [
+            TransitionRules(12, (1, 5), 1),
+            TransitionRules(12, (2, 3), 2),
+            TransitionRules(12, (3, 5)),
         ],
-        "validation": [TransitionRules(12, (1, 5), 1)],
-        "test": [TransitionRules(12, (2, 3), 2), TransitionRules(12, (3, 5))],
     }
 
 
