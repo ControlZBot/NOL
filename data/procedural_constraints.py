@@ -124,17 +124,43 @@ def generate_tasks(*, seed: int = 1337, per_rule: int = 12) -> dict[str, list[Co
     if per_rule < 1:
         raise ValueError("per_rule must be positive")
     rng = random.Random(seed)
-    result: dict[str, list[ConstraintTask]] = {"train": [], "validation": [], "test": []}
-    for split, rule_sets in _rule_splits().items():
+    result: dict[str, list[ConstraintTask]] = {
+        "train": [], "validation": [], "test": [], "held_out_test": []
+    }
+    split_rules = _rule_splits()
+    # Generate a single shuffled pool of distinct (start, goal) contexts per
+    # rule signature, then allocate disjoint slices to train/validation/test.
+    # The earlier independent random sampling could silently duplicate most
+    # contexts across splits when per_rule approached the small state space.
+    pair_pools: dict[str, list[tuple[int, int]]] = {}
+    pair_offsets: dict[str, int] = {}
+    for rule_sets in split_rules.values():
+        for rules in rule_sets:
+            signature = json.dumps(asdict(rules), sort_keys=True)
+            if signature not in pair_pools:
+                pairs = [
+                    (start, goal)
+                    for start in range(rules.state_count)
+                    for goal in range(rules.state_count)
+                    if goal != start and _shortest_path(rules, start, goal) is not None
+                ]
+                rng.shuffle(pairs)
+                pair_pools[signature] = pairs
+                pair_offsets[signature] = 0
+
+    for split, rule_sets in split_rules.items():
         for rule_index, rules in enumerate(rule_sets):
-            for sample_index in range(per_rule):
-                start = rng.randrange(rules.state_count)
-                goals = [i for i in range(rules.state_count) if i != start]
-                rng.shuffle(goals)
-                reachable = [g for g in goals if _shortest_path(rules, start, g)]
-                if not reachable:
-                    continue
-                goal = reachable[0]
+            signature = json.dumps(asdict(rules), sort_keys=True)
+            offset = pair_offsets[signature]
+            selected_pairs = pair_pools[signature][offset:offset + per_rule]
+            if len(selected_pairs) != per_rule:
+                raise ValueError(
+                    f"per_rule={per_rule} exceeds remaining unique start/goal contexts "
+                    f"for rule signature {signature}; use at most "
+                    f"{len(pair_pools[signature]) // 3} per rule for three seen-rule splits"
+                )
+            pair_offsets[signature] += per_rule
+            for sample_index, (start, goal) in enumerate(selected_pairs):
                 path = _shortest_path(rules, start, goal)
                 legal = tuple(i for i in range(rules.state_count) if rules.allows(start, i))
                 forbidden = tuple(i for i in range(rules.state_count) if not rules.allows(start, i))
