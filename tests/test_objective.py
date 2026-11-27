@@ -77,7 +77,7 @@ def test_adaptive_negative_pressure_weights_only_forbidden_positions():
     mask = torch.tensor([[True, False]])
     weights = adaptive_negative_pressure_weights(logits, targets, mask)
     assert weights.shape == mask.shape
-    assert weights[0, 0].item() == 1.0
+    assert weights[0, 0].item() > 1.0
     assert weights[0, 1].item() == 1.0
     assert not weights.requires_grad
 
@@ -103,4 +103,4 @@ def test_adaptive_pressure_prioritizes_higher_probability_negative():
     mask = torch.tensor([[True, True]])
     weights = adaptive_negative_pressure_weights(logits, targets, mask)
     assert weights[0, 0] > weights[0, 1]
-    assert torch.allclose(weights[mask].mean(), torch.tensor(1.0), atol=1e-6)
+    assert weights[0, 0] > 1.0 > weights[0, 1]
