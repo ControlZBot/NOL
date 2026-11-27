@@ -44,7 +44,7 @@ def run_smoke(data_dir: str | Path, *, steps: int = 2, device: str = "cpu") -> d
         optimizer.zero_grad(set_to_none=True)
         logits = model(inputs)
         stats = sparse_negative_set_mass_loss(
-            logits, negative_ids, negative_mask, mass_budget=0.1
+            logits, negative_ids, negative_mask, mass_budget=0.01
         )
         if not torch.isfinite(stats.loss):
             raise RuntimeError("negative-only smoke loss is non-finite")
