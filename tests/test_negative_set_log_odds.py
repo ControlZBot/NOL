@@ -87,3 +87,31 @@ def test_log_odds_empty_positions_are_differentiable_zero():
     stats.loss.backward()
     assert logits.grad is not None
     assert torch.isfinite(logits.grad).all()
+
+
+def test_log_odds_keeps_gradient_on_saturated_254_to_2_forbidden_set():
+    mask = torch.ones((1, 1, 256), dtype=torch.bool)
+    mask[..., -2:] = False
+    mass_logits = torch.zeros((1, 1, 256), requires_grad=True)
+    with torch.no_grad():
+        mass_logits[..., 0] = 20.0
+    mass_loss = negative_set_mass_loss(mass_logits, mask, mass_budget=0.01).loss
+    mass_loss.backward()
+    mass_gradient_norm = mass_logits.grad.norm().item()
+
+    odds_logits = torch.zeros((1, 1, 256), requires_grad=True)
+    with torch.no_grad():
+        odds_logits[..., 0] = 20.0
+    odds_loss = negative_set_log_odds_loss(odds_logits, mask, mass_budget=0.01).loss
+    odds_loss.backward()
+    odds_gradient_norm = odds_logits.grad.norm().item()
+
+    assert mass_gradient_norm < 1e-5
+    assert odds_gradient_norm > 0.5
+    assert torch.isfinite(odds_logits.grad).all()
+    assert odds_logits.grad[..., 0].item() > 0
+    assert torch.all(odds_logits.grad[..., -2:] < 0)
+
+    with torch.no_grad():
+        updated = odds_logits - odds_logits.grad
+    assert updated.softmax(-1)[..., :-2].sum() < odds_logits.detach().softmax(-1)[..., :-2].sum()
