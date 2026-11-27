@@ -1,8 +1,8 @@
 """Unified causal constraint dynamics for NOL's NCFN.
 
-All operations are causal over sequence positions. This module adds a shared
-constraint state to the existing field layer; it does not replace the NCFN,
-introduce attention, or add positive-target supervision.
+This is a low-rank auxiliary field hooked into existing NCFN layers. It does
+not replace the original field/memory/inhibitory paths, use attention, or add
+positive-target supervision.
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import torch.nn.functional as F
 
 
 def _causal_window_mean(x: torch.Tensor, window: int) -> torch.Tensor:
-    """Inclusive causal moving average in O(B*T*D), without future leakage."""
+    """Inclusive causal moving average with no future leakage."""
     if window < 1:
         raise ValueError("window must be >= 1")
     cumulative = torch.cumsum(x, dim=1)
@@ -30,10 +30,13 @@ def _causal_window_mean(x: torch.Tensor, window: int) -> torch.Tensor:
 class UnifiedConstraintField(nn.Module):
     """Coupled multi-timescale, conflict-aware and relational latent field.
 
-    The names below describe mechanisms/hypotheses, not semantic guarantees:
-    learned positive/negative channels are not ground-truth logical labels.
+    Learned positive/negative channels are internal feature channels, not
+    ground-truth logical labels. All sequence operations are causal.
     """
-    def __init__(self, dim: int, windows: Tuple[int, ...] = (3, 9, 27), groups: int = 4):
+    def __init__(
+        self, dim: int, windows: Tuple[int, ...] = (3, 9, 27),
+        groups: int = 4, bottleneck: int | None = None,
+    ):
         super().__init__()
         if dim < 16:
             raise ValueError("constraint field requires dim >= 16")
@@ -41,28 +44,30 @@ class UnifiedConstraintField(nn.Module):
             raise ValueError("constraint windows must be positive")
         self.windows = tuple(int(w) for w in windows)
         self.groups = int(groups)
+        self.field_dim = int(bottleneck or max(16, dim // 8))
         self.norm = nn.LayerNorm(dim)
-        self.constraint = nn.Linear(dim, dim, bias=False)
-        self.activity_gate = nn.Linear(dim, dim, bias=False)
-        self.positive = nn.Linear(dim, dim, bias=False)
-        self.negative = nn.Linear(dim, dim, bias=False)
-        self.conflict_projection = nn.Linear(dim, dim, bias=False)
-        self.relation = nn.Linear(dim, dim, bias=False)
-        self.propagation = nn.Linear(dim, dim, bias=False)
-        self.prediction = nn.Linear(dim, dim, bias=False)
-        self.consolidation = nn.Linear(dim, dim, bias=False)
-        self.competition_logits = nn.Linear(dim, self.groups, bias=True)
-        self.output = nn.Linear(dim, dim, bias=False)
-        self.pressure = nn.Linear(dim, dim, bias=False)
+        self.encode = nn.Linear(dim, self.field_dim, bias=False)
+        self.constraint = nn.Linear(self.field_dim, self.field_dim, bias=False)
+        self.activity_gate = nn.Linear(self.field_dim, self.field_dim, bias=False)
+        self.positive = nn.Linear(self.field_dim, self.field_dim, bias=False)
+        self.negative = nn.Linear(self.field_dim, self.field_dim, bias=False)
+        self.conflict_projection = nn.Linear(self.field_dim, self.field_dim, bias=False)
+        self.relation = nn.Linear(self.field_dim, self.field_dim, bias=False)
+        self.propagation = nn.Linear(self.field_dim, self.field_dim, bias=False)
+        self.prediction = nn.Linear(self.field_dim, self.field_dim, bias=False)
+        self.consolidation = nn.Linear(self.field_dim, self.field_dim, bias=False)
+        self.competition_logits = nn.Linear(self.field_dim, self.groups, bias=True)
+        self.output = nn.Linear(self.field_dim, dim, bias=False)
+        self.pressure = nn.Linear(self.field_dim, self.field_dim, bias=False)
         self.resonance_scale = nn.Parameter(torch.tensor(0.1))
         self.conflict_scale = nn.Parameter(torch.tensor(0.1))
         self.propagation_scale = nn.Parameter(torch.tensor(0.1))
         self.consolidation_scale = nn.Parameter(torch.tensor(0.1))
 
     def forward(self, x: torch.Tensor, return_stats: bool = False):
-        if x.ndim != 3:
-            raise ValueError("constraint field input must have shape [batch, time, channels]")
-        z = self.norm(x)
+        if x.ndim != 3 or x.shape[-1] != self.norm.normalized_shape[0]:
+            raise ValueError("constraint field input must have shape [batch, time, configured_dim]")
+        z = self.encode(self.norm(x))
         base = torch.tanh(self.constraint(z))
         activity = torch.sigmoid(self.activity_gate(z))
         active = base * activity
@@ -75,7 +80,7 @@ class UnifiedConstraintField(nn.Module):
         consolidated = torch.tanh(self.consolidation(long))
         resonance = short * medium + medium * long + short * long
 
-        # Separate learned channels permit conflict detection, not semantic polarity.
+        # Distinct learned channels permit conflict sensing, not semantic polarity.
         pos = torch.tanh(self.positive(z))
         neg = torch.tanh(self.negative(z))
         conflict = torch.sigmoid((pos * neg).mean(dim=-1, keepdim=True))
@@ -86,18 +91,15 @@ class UnifiedConstraintField(nn.Module):
         previous = torch.cat((torch.zeros_like(rel[:, :1]), rel[:, :-1]), dim=1)
         propagated = torch.tanh(self.propagation(previous * rel))
 
-        # Predictive state is derived only from prior positions via a shifted slow field.
+        # Predictive state uses only the slow field from preceding positions.
         prior_long = torch.cat((torch.zeros_like(long[:, :1]), long[:, :-1]), dim=1)
         predicted = torch.tanh(self.prediction(prior_long))
 
-        # Competition selects among learned feature groups without hard-coded labels.
+        # Learned feature-group competition.
         gates = torch.softmax(self.competition_logits(z), dim=-1)
-        chunks = torch.stack(
-            [active * gates[..., i:i + 1] for i in range(self.groups)], dim=2
-        )
-        competitive = chunks.sum(dim=2) * float(self.groups)
+        competitive = sum(active * gates[..., i:i + 1] for i in range(self.groups)) * self.groups
 
-        # Adaptive pressure gates constraint influence using activity and conflict.
+        # Context-adaptive pressure changes the influence of this auxiliary field.
         pressure = torch.sigmoid(self.pressure(z) + conflict)
         combined = (
             active
@@ -111,13 +113,14 @@ class UnifiedConstraintField(nn.Module):
         delta = self.output(torch.tanh(combined) * pressure)
         if not return_stats:
             return delta
+        gate_probs = gates.detach().float().clamp_min(1e-8)
         stats = {
             "constraint_activity_rms": active.detach().float().square().mean().sqrt(),
             "conflict_mean": conflict.detach().float().mean(),
             "propagation_rms": propagated.detach().float().square().mean().sqrt(),
             "resonance_rms": resonance.detach().float().square().mean().sqrt(),
             "consolidated_rms": consolidated.detach().float().square().mean().sqrt(),
-            "competition_entropy": (-(gates.detach().float() * gates.detach().float().clamp_min(1e-8).log()).sum(-1)).mean(),
+            "competition_entropy": (-(gate_probs * gate_probs.log()).sum(-1)).mean(),
             "constraint_delta_rms": delta.detach().float().square().mean().sqrt(),
         }
         return delta, stats
