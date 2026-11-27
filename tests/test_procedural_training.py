@@ -92,6 +92,12 @@ training:
     assert "top1_legal_rate" in test_report["metrics"]["test_in_distribution"]
     assert "top1_class_counts" in test_report["metrics"]["test_in_distribution"]
     assert "max_top1_class_fraction" in test_report["metrics"]["test_in_distribution"]
+    assert "forbidden_mass_quantiles" in test_report["metrics"]["test_in_distribution"]
+    assert "legal_mass_quantiles" in test_report["metrics"]["test_in_distribution"]
+    assert "top1_confidence_quantiles" in test_report["metrics"]["test_in_distribution"]
+    assert "output_entropy_quantiles_nats" in test_report["metrics"]["test_in_distribution"]
+    assert "test_in_distribution" in first_step
+    assert first_step["test_in_distribution"]["sample_count"] > 0
 
     # Resume from the first optimizer checkpoint and require exact equality
     # with the uninterrupted two-step run.
