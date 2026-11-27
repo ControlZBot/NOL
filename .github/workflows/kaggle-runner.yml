@@ -31,7 +31,6 @@ on:
       - research/unified-nol-ecosystem-v0.16
       - research/current-source-audit
       - research/procedural-full-vocabulary-constraints
-      - research/negative-objective-diagnostics
     paths:
       - "notebooks/kaggle_train.ipynb"
       - "configs/**"
