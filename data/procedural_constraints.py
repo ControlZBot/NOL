@@ -22,10 +22,10 @@ class TransitionRules:
         if not 2 <= int(self.state_count) <= len(SYMBOLS):
             raise ValueError(f"state_count must be between 2 and {len(SYMBOLS)}")
         normalized_steps = tuple(int(value) for value in self.step_sizes)
-        if not normalized_steps or any(
+        if not normalized_steps or len(normalized_steps) > 2 or any(
             value < 1 or value >= int(self.state_count) for value in normalized_steps
         ):
-            raise ValueError("step_sizes must be non-empty values inside the state range")
+            raise ValueError("step_sizes must contain one or two values inside the state range")
         if len(set(normalized_steps)) != len(normalized_steps):
             raise ValueError("step_sizes must not contain duplicates")
         object.__setattr__(self, "step_sizes", normalized_steps)
