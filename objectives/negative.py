@@ -38,7 +38,7 @@ def masked_log_probability_margin_loss(logits, negative_targets, negative_mask, 
         selected_weights = position_weights.to(device=logits.device, dtype=per_item.dtype)[mask].detach()
         if not bool(torch.isfinite(selected_weights).all()) or bool((selected_weights < 0).any()):
             raise ValueError("position_weights must be finite and non-negative")
-        loss = (per_item * selected_weights).sum() / selected_weights.sum().clamp_min(1e-8)
+        loss = (per_item * selected_weights).mean()
     selected_p = selected_log_p.detach().exp()
     diagnostics = {
         "negative_count": int(mask.sum().item()),
@@ -67,7 +67,7 @@ def masked_unlikelihood_loss(logits, negative_targets, negative_mask, eps=1e-7, 
         selected_weights = position_weights.to(device=logits.device, dtype=per_item.dtype)[mask].detach()
         if not bool(torch.isfinite(selected_weights).all()) or bool((selected_weights < 0).any()):
             raise ValueError("position_weights must be finite and non-negative")
-        loss = (per_item * selected_weights).sum() / selected_weights.sum().clamp_min(1e-8)
+        loss = (per_item * selected_weights).mean()
     diagnostics = {
         "negative_count": int(mask.sum().item()),
         "mean_negative_probability": selected_p.detach().mean(),
