@@ -43,5 +43,7 @@ jobs:
         run: python -m compileall -q architecture objectives data training evaluation tools nol tests
       - name: Verify target architecture
         run: python tools/check_params.py --config configs/nol100.yaml
+      - name: Validate matched experiment matrix
+        run: python tools/validate_experiment_matrix.py
       - name: Validate Kaggle notebook
         run: python -c "import json; json.load(open('notebooks/kaggle_train.ipynb', encoding='utf-8')); print('Notebook JSON is valid')"
