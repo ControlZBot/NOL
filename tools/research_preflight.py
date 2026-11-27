@@ -33,6 +33,13 @@ def assess_preflight(config, dataset_audit, profile_report, config_sha256,
     checks["profile_target_parameter_count"] = profile_report.get("parameters") == expected_parameters
     checks["target_context_length"] = profile_report.get("sequence_length") == model_cfg.get("max_seq_len")
     checks["gradient_accumulation_match"] = profile_report.get("gradient_accumulation") == train_cfg.get("grad_accum", 1)
+    checks["microbatch_size_match"] = profile_report.get("microbatch_size") == train_cfg.get("batch_size", 1)
+    checks["effective_batch_match"] = (
+        profile_report.get("effective_sequences_per_optimizer_step")
+        == int(train_cfg.get("batch_size", 1)) * int(train_cfg.get("grad_accum", 1))
+    )
+    checks["amp_setting_match"] = profile_report.get("amp_enabled") == bool(train_cfg.get("amp", False))
+    checks["objective_match"] = profile_report.get("objective") == config.get("objective", {"name": "log_probability_margin"})
     checks["profile_config_matches"] = profile_report.get("config_sha256") == config_sha256
     checks["training_requires_cuda"] = bool(train_cfg.get("require_cuda", False))
     checks["actual_cuda_profile"] = profile_report.get("device_type") == "cuda"
