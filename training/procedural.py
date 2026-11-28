@@ -766,8 +766,29 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         json.loads(line) for line in metrics_path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
+    effective_batch_size = batch_size * accumulation
+    training_plan = {
+        "optimizer_steps": max_steps,
+        "unique_training_examples": len(train_data),
+        "microbatch_size": batch_size,
+        "gradient_accumulation": accumulation,
+        "effective_batch_size": effective_batch_size,
+        "nominal_example_presentations": max_steps * effective_batch_size,
+        "approximate_dataset_passes": (
+            max_steps * effective_batch_size / len(train_data)
+        ),
+        "peak_learning_rate": learning_rate,
+        "final_learning_rate": _scheduled_learning_rate(
+            max_steps - 1, max_steps=max_steps, peak_lr=learning_rate,
+            warmup_steps=warmup, schedule=lr_schedule,
+            min_lr_ratio=min_lr_ratio,
+        ),
+        "learning_rate_schedule": lr_schedule,
+        "minimum_learning_rate_ratio": min_lr_ratio,
+    }
     test_report = {
         "objective": {"name": objective_name, "mass_budget": mass_budget},
+        "training_plan": training_plan,
         "evaluation_only": True,
         "used_for_checkpoint_selection": False,
         "starting_metrics": starting_metrics,
@@ -779,6 +800,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     return {
         "status": "completed", "device": str(device), "steps": max_steps,
         "objective": objective_name,
+        "training_plan": training_plan,
         "test": final_metrics["test_held_out_rules"],
         "in_distribution_test": final_metrics["test_in_distribution"],
     }
