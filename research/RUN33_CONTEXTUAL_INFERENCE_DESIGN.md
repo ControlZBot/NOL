@@ -44,3 +44,20 @@ This proxy is not a ground-truth difficulty score. It may correlate with constra
 ## Run gate
 
 Do not start a GPU run until the new generator, dataset loader, leakage tests, negative-label audits, CPU smoke test, and serialization audit pass. Then compare uniform and curriculum sampling across at least three independent seeds. The contextual-inference experiment is a finite formal-task test, not evidence of natural-language learning or general reasoning.
+
+## Implementation status (2026-11-28)
+
+The first executable Run #33 path is now present:
+
+- `data/contextual_inference.py` generates four demonstrations plus one query.
+- Each demonstration contains source, goal, and a 16-bit forbidden-state mask.
+- The query contains only source and goal; its forbidden labels are optimizer-visible only as a sparse negative set at the final position.
+- Optimizer JSONL deliberately excludes rules, query answers, legal states, and solution paths.
+- Evaluator JSONL keeps rule definitions, demonstration provenance, legal successors, and verified solution paths separate.
+- Seen-rule train/validation/test query pairs are allocated from disjoint pools. Demonstrations are sampled only from the same split's pool, preventing a training demonstration from reappearing as an evaluation query.
+- Held-out evaluation uses the 12 unseen recombinations from the Run #32 split.
+- `training/contextual.py` is a separate negative-only trainer. It never passes legal masks to the objective; legal masks are loaded only by evaluation datasets.
+- `configs/run33_contextual_cpu_smoke.yaml` is a tiny CPU smoke profile.
+- `configs/run33_contextual_gpu.yaml` is a prepared 6,000-step GPU profile. It is not approved for launch until CI and the CPU smoke profile pass.
+
+The task tests transfer of a hidden transition constraint from demonstrations. It does not establish language learning, broad reasoning, or general intelligence. It is also important that the demo bit masks are themselves explicit constraint observations; the experiment asks whether NOL can compose them into query constraints, not discover the transition system from raw trajectories.

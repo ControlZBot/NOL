@@ -1,6 +1,13 @@
 """Generate the Run #33 rule-hidden contextual dataset."""
+from pathlib import Path
 import argparse
 import json
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 from data.contextual_inference import write_contextual_dataset
 
 parser = argparse.ArgumentParser(description=__doc__)

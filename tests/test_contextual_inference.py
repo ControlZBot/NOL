@@ -4,9 +4,9 @@ from data.contextual_inference import generate_contextual_tasks, write_contextua
 
 
 def test_contextual_tasks_hide_rule_descriptors_and_query_answers():
-    tasks = generate_contextual_tasks(seed=101, per_rule=2)
-    assert len(tasks["train"]) == 48
-    assert len(tasks["held_out_test"]) == 24
+    tasks = generate_contextual_tasks(seed=101, per_rule=6)
+    assert len(tasks["train"]) == 144
+    assert len(tasks["held_out_test"]) == 72
     for rows in tasks.values():
         for row in rows:
             context = row["context"]
@@ -19,7 +19,7 @@ def test_contextual_tasks_hide_rule_descriptors_and_query_answers():
 
 
 def test_contextual_dataset_separates_optimizer_and_evaluator_information(tmp_path):
-    manifest = write_contextual_dataset(tmp_path, seed=102, per_rule=2)
+    manifest = write_contextual_dataset(tmp_path, seed=102, per_rule=6)
     assert manifest["version"] == "nol-run33-contextual-inference-v1"
     assert manifest["rule_descriptor_in_input"] is False
     assert manifest["positive_targets_in_optimizer_data"] is False

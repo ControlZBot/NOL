@@ -6,16 +6,16 @@ from training.contextual import ContextualNegativeDataset, evaluate_contextual, 
 
 
 def test_contextual_dataset_loader_keeps_evaluator_labels_out_of_optimizer_view(tmp_path):
-    write_contextual_dataset(tmp_path / "data", seed=201, per_rule=2)
+    write_contextual_dataset(tmp_path / "data", seed=201, per_rule=6)
     train = ContextualNegativeDataset(tmp_path / "data", "train")
     evaluation = ContextualNegativeDataset(tmp_path / "data", "test", include_evaluator=True)
-    assert len(train) == 48
+    assert len(train) == 144
     assert len(evaluation[0]) == 4
     assert len(train[0]) == 3
 
 
 def test_contextual_negative_only_training_smoke(tmp_path):
-    write_contextual_dataset(tmp_path / "data", seed=202, per_rule=2)
+    write_contextual_dataset(tmp_path / "data", seed=202, per_rule=6)
     config = {
         "seed": 7, "device": "cpu",
         "objective": {"name": "negative_set_log_odds", "mass_budget": 0.01},
@@ -37,5 +37,5 @@ def test_contextual_negative_only_training_smoke(tmp_path):
     assert report["experiment"] == "run33_rule_hidden_contextual_inference"
     assert report["positive_targets_used_for_optimization"] is False
     assert report["rule_descriptors_visible_to_optimizer"] is False
-    assert report["metrics"]["held_out_rules"]["samples"] == 24
+    assert report["metrics"]["held_out_rules"]["samples"] == 72
     assert (tmp_path / "run" / "checkpoint_final.pt").exists()

@@ -25,16 +25,13 @@ def _forbidden_bits(rules, source, goal):
     return "".join("0" if state in legal else "1" for state in range(rules.state_count))
 
 
-def _encode_context(rules, rng, start, goal):
-    pairs = [
-        (source, target)
-        for source in range(rules.state_count)
-        for target in range(rules.state_count)
-        if source != target and _shortest_path(rules, source, target) is not None
-    ]
-    if (start, goal) not in pairs:
-        raise ValueError("query pair is not reachable")
-    chosen = rng.sample([pair for pair in pairs if pair != (start, goal)], DEMONSTRATIONS)
+def _encode_context(rules, rng, start, goal, split_pairs):
+    if (start, goal) not in split_pairs:
+        raise ValueError("query pair is not in this split's context pool")
+    candidates = [pair for pair in split_pairs if pair != (start, goal)]
+    if len(candidates) < DEMONSTRATIONS:
+        raise ValueError("split pool is too small for disjoint demonstrations")
+    chosen = rng.sample(candidates, DEMONSTRATIONS)
     rows, records = [], []
     for index, (source, target) in enumerate(chosen):
         bits = _forbidden_bits(rules, source, target)
@@ -56,20 +53,36 @@ def generate_contextual_tasks(*, seed=1337, per_rule=16, train_per_rule=None):
         raise ValueError("train_per_rule must be positive")
     rng = random.Random(seed)
     result = {name: [] for name in ("train", "validation", "test", "held_out_test")}
-    for split, rule_list in _rule_splits().items():
+    split_rules = _rule_splits()
+    # Allocate disjoint source/goal pairs to each split for every seen rule.
+    # Demonstrations are sampled only from the same split's pool, preventing
+    # a training demonstration from reappearing as an evaluation query.
+    pair_pools = {}
+    pair_offsets = {}
+    for rule_list in split_rules.values():
+        for rules in rule_list:
+            signature = json.dumps(asdict(rules), sort_keys=True)
+            if signature not in pair_pools:
+                pairs = [
+                    (source, goal)
+                    for source in range(rules.state_count)
+                    for goal in range(rules.state_count)
+                    if source != goal and _shortest_path(rules, source, goal) is not None
+                ]
+                rng.shuffle(pairs)
+                pair_pools[signature] = pairs
+                pair_offsets[signature] = 0
+    for split, rule_list in split_rules.items():
         count = train_per_rule if split == "train" else per_rule
         for rule_index, rules in enumerate(rule_list):
-            pairs = [
-                (source, goal)
-                for source in range(rules.state_count)
-                for goal in range(rules.state_count)
-                if source != goal and _shortest_path(rules, source, goal) is not None
-            ]
-            rng.shuffle(pairs)
-            if count > len(pairs):
-                raise ValueError(f"requested {count} tasks per rule but only {len(pairs)} query pairs exist")
-            for sample_index, (start, goal) in enumerate(pairs[:count]):
-                context, demonstrations = _encode_context(rules, rng, start, goal)
+            signature = json.dumps(asdict(rules), sort_keys=True)
+            offset = pair_offsets[signature]
+            split_pairs = pair_pools[signature][offset:offset + count]
+            if len(split_pairs) != count:
+                raise ValueError(f"requested {count} disjoint query pairs for {split}; available={len(split_pairs)}")
+            pair_offsets[signature] += count
+            for sample_index, (start, goal) in enumerate(split_pairs):
+                context, demonstrations = _encode_context(rules, rng, start, goal, split_pairs)
                 legal = shortest_path_next_states(rules, start, goal)
                 path = _shortest_path(rules, start, goal)
                 if not legal or path is None:
