@@ -89,7 +89,7 @@ def generate_contextual_tasks(*, seed=1337, per_rule=16, train_per_rule=None, de
                 raise ValueError(f"requested {count} disjoint query pairs for {split}; available={len(split_pairs)}")
             pair_offsets[signature] += count
             for sample_index, (start, goal) in enumerate(split_pairs):
-                context, demonstrations = _encode_context(rules, rng, start, goal, split_pairs, demonstrations)
+                context, demo_records = _encode_context(rules, rng, start, goal, split_pairs, demonstrations)
                 legal = shortest_path_next_states(rules, start, goal)
                 path = _shortest_path(rules, start, goal)
                 if not legal or path is None:
@@ -99,7 +99,7 @@ def generate_contextual_tasks(*, seed=1337, per_rule=16, train_per_rule=None, de
                     "task_id": f"{split}-{rule_index}-{sample_index}-{seed}",
                     "split": split, "context": context,
                     "context_sha256": hashlib.sha256(context.encode("ascii")).hexdigest(),
-                    "demonstrations": demonstrations,
+                    "demonstrations": demo_records,
                     "query": {"source": start, "goal": goal},
                     "forbidden_states": forbidden,
                     "forbidden_byte_ids": sorted(
