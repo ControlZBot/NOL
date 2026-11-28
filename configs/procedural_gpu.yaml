@@ -1,4 +1,4 @@
-# 1,500-step goal-conditioned diagnostic: six seen rule pairs and six held-out recombinations.
+# 6,000-step goal-conditioned diagnostic: full unique context pool for six seen rule pairs and six held-out recombinations.
 # This is a bounded architecture/training-path experiment, not language-model training.
 seed: 1337
 objective:
@@ -28,15 +28,15 @@ optimizer:
 training:
   batch_size: 4
   grad_accum: 2
-  warmup_steps: 30
+  warmup_steps: 100
   lr_schedule: cosine
   min_lr_ratio: 0.15
-  gradient_log_every: 25
-  max_steps: 1800
-  eval_every: 100
-  save_every: 600
+  gradient_log_every: 50
+  max_steps: 6000
+  eval_every: 200
+  save_every: 1500
   grad_clip: 1.0
   num_workers: 0
   amp: false  # FP32 diagnostic after observed FP16 gradient overflow
   require_cuda: true
-  output_dir: runs/nol_procedural_goal_conditioned_gpu_run31_balanced_2026_11_28
+  output_dir: runs/nol_procedural_goal_conditioned_gpu_run31_extended_2026_11_28
