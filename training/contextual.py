@@ -328,7 +328,6 @@ def train_contextual(config_path, data_dir):
         "gradient_clipped_steps": sum(bool(row["gradient_was_clipped"]) for row in history),
         "positive_targets_used_for_optimization": False,
         "rule_descriptors_visible_to_optimizer": False,
-        "checkpoint_selection": "fixed final step; validation is diagnostic only in this initial implementation",
     }
     torch.save({"model": model.state_dict(), "config": config, "seed": seed},
                output / "checkpoint_final.pt")

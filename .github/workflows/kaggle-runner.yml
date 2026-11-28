@@ -13,6 +13,7 @@ on:
           - profile
           - smoke
           - procedural
+          - contextual
           - train
           - collect
       research_dataset_id:
@@ -47,6 +48,15 @@ on:
           - configs/procedural_experiments/architecture_no_unified_constraint_field.yaml
           - configs/procedural_experiments/lr_embedding_0_25.yaml
           - configs/procedural_experiments/lr_inhibitory_0_25.yaml
+      contextual_config:
+        description: "Run #33 rule-hidden contextual experiment profile"
+        type: choice
+        required: true
+        default: configs/run33_contextual_gpu.yaml
+        options:
+          - configs/run33_contextual_2demo_gpu.yaml
+          - configs/run33_contextual_gpu.yaml
+          - configs/run33_contextual_8demo_gpu.yaml
   push:
     branches:
       - automation/kaggle-profile-runner
@@ -75,6 +85,7 @@ jobs:
     env:
       INPUT_SOURCE_BRANCH: ${{ inputs.source_branch || '' }}
       INPUT_PROCEDURAL_CONFIG: ${{ inputs.procedural_config || 'configs/procedural_gpu.yaml' }}
+      INPUT_CONTEXTUAL_CONFIG: ${{ inputs.contextual_config || 'configs/run33_contextual_gpu.yaml' }}
       REQUESTED_MODE: ${{ inputs.mode || 'auto' }}
       RESEARCH_DATASET_ID: ${{ inputs.research_dataset_id || '' }}
       CONFIRM_FULL_TRAINING: ${{ inputs.confirm_full_training || 'false' }}
@@ -224,6 +235,10 @@ jobs:
               # Allow 90 minutes for the bounded Run #32 diagnostic.
               KAGGLE_TIMEOUT=5400
               ;;
+            contextual)
+              # Run #33 uses a separate rule-hidden data pipeline and trainer.
+              KAGGLE_TIMEOUT=5400
+              ;;
             train)
               [[ -n "$RESEARCH_DATASET_ID" ]] || { echo "Training requires research_dataset_id."; exit 1; }
               [[ "$CONFIRM_FULL_TRAINING" == "true" ]] || { echo "Full target training is approval-gated; set confirm_full_training=true."; exit 1; }
@@ -257,6 +272,7 @@ jobs:
           found_mode = False
           found_source_sha = False
           found_procedural_config = False
+          found_contextual_config = False
           for cell in notebook["cells"]:
               if cell.get("cell_type") != "code":
                   continue
@@ -276,6 +292,13 @@ jobs:
                       1,
                   )
                   found_procedural_config = True
+              if "CONTEXTUAL_CONFIG = 'LOCAL_CONTEXTUAL_CONFIG'" in joined:
+                  joined = joined.replace(
+                      "CONTEXTUAL_CONFIG = 'LOCAL_CONTEXTUAL_CONFIG'",
+                      f"CONTEXTUAL_CONFIG = '{os.environ['INPUT_CONTEXTUAL_CONFIG']}'",
+                      1,
+                  )
+                  found_contextual_config = True
               if "RUN_MODE = 'profile'" in joined:
                   joined = joined.replace("RUN_MODE = 'profile'", f"RUN_MODE = '{notebook_mode}'", 1)
                   found_mode = True
@@ -286,6 +309,8 @@ jobs:
               raise RuntimeError("Could not locate expected source SHA placeholder in Kaggle notebook.")
           if not found_procedural_config:
               raise RuntimeError("Could not locate procedural config placeholder in Kaggle notebook.")
+          if not found_contextual_config:
+              raise RuntimeError("Could not locate contextual config placeholder in Kaggle notebook.")
           with open(path, "w", encoding="utf-8") as f:
               json.dump(notebook, f, indent=1)
           username = os.environ["KAGGLE_USERNAME"].lower()

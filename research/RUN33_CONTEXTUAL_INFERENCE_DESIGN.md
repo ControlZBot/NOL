@@ -85,3 +85,22 @@ side only; the optimizer dataset loader does not load rule definitions.
 The trainer reports aggregate forbidden mass, legal mass, and top-1 legal
 accuracy, plus the same metrics per rule signature. This makes held-out
 compositional failures visible instead of hiding them inside one aggregate.
+
+
+## Kaggle execution path
+
+The Kaggle runner now exposes a dedicated manual `contextual` mode and a
+separate config selector for the 2-, 4-, and 8-demonstration profiles. It
+generates the Run #33 dataset inside `/kaggle/working`, runs the dedicated
+contextual trainer, and collects its validation/test report. No research
+corpus dataset or corpus-rights approval is required for this formal task.
+
+The trainer now selects the checkpoint using validation negative-set loss
+only. It retains both the final-step checkpoint and the best-validation
+checkpoint; test and held-out rule metrics are computed using the selected
+best-validation state. Test splits are never used for checkpoint selection.
+
+Run #33 has not been launched on a GPU. First require the latest CI to pass,
+then manually dispatch the Kaggle workflow with mode `contextual`, choosing
+the 4-demonstration profile as the initial baseline. The 2- and 8-demo
+profiles should follow as matched context-length comparisons.
