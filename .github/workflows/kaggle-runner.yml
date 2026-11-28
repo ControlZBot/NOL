@@ -57,6 +57,7 @@ on:
           - configs/run33_contextual_2demo_gpu.yaml
           - configs/run33_contextual_gpu.yaml
           - configs/run33_contextual_8demo_gpu.yaml
+          - configs/run33_contextual_curriculum_gpu.yaml
   push:
     branches:
       - automation/kaggle-profile-runner
