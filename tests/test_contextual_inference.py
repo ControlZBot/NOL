@@ -1,0 +1,39 @@
+import json
+import numpy as np
+from data.contextual_inference import generate_contextual_tasks, write_contextual_dataset
+
+
+def test_contextual_tasks_hide_rule_descriptors_and_query_answers():
+    tasks = generate_contextual_tasks(seed=101, per_rule=2)
+    assert len(tasks["train"]) == 48
+    assert len(tasks["held_out_test"]) == 24
+    for rows in tasks.values():
+        for row in rows:
+            context = row["context"]
+            assert "D0:" in context and "Q:" in context
+            assert "steps=" not in context and "N=" not in context
+            query_text = context.split("Q:", 1)[1]
+            assert ":" not in query_text
+            assert len(row["demonstrations"]) == 4
+            assert set(row["forbidden_states"]).isdisjoint(row["legal_next_states"])
+
+
+def test_contextual_dataset_separates_optimizer_and_evaluator_information(tmp_path):
+    manifest = write_contextual_dataset(tmp_path, seed=102, per_rule=2)
+    assert manifest["version"] == "nol-run33-contextual-inference-v1"
+    assert manifest["rule_descriptor_in_input"] is False
+    assert manifest["positive_targets_in_optimizer_data"] is False
+    assert manifest["cross_split_context_hashes_disjoint"] is True
+    train = [json.loads(x) for x in (tmp_path / "contextual_constraints_train.jsonl").read_text().splitlines()]
+    evaluator = [json.loads(x) for x in (tmp_path / "contextual_evaluator_train.jsonl").read_text().splitlines()]
+    assert len(train) == len(evaluator)
+    for record in train:
+        assert "rules" not in record and "legal_next_states" not in record
+        assert "solution_path" not in record and "forbidden_byte_ids" in record
+    assert evaluator[0]["solution_verified"] is True
+    tokens = np.load(tmp_path / "contextual_tokens_train.npy")
+    ids = np.load(tmp_path / "contextual_negative_ids_train.npy")
+    mask = np.load(tmp_path / "contextual_negative_mask_train.npy")
+    assert tokens.shape[0] == ids.shape[0] == mask.shape[0]
+    assert np.all(mask[:, :-1] == 0) and np.all(mask[:, -1].any(axis=-1))
+    assert np.all(tokens[:, 0] == 256)

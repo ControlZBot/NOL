@@ -1,0 +1,41 @@
+import yaml
+import torch
+
+from data.contextual_inference import write_contextual_dataset
+from training.contextual import ContextualNegativeDataset, evaluate_contextual, train_contextual
+
+
+def test_contextual_dataset_loader_keeps_evaluator_labels_out_of_optimizer_view(tmp_path):
+    write_contextual_dataset(tmp_path / "data", seed=201, per_rule=2)
+    train = ContextualNegativeDataset(tmp_path / "data", "train")
+    evaluation = ContextualNegativeDataset(tmp_path / "data", "test", include_evaluator=True)
+    assert len(train) == 48
+    assert len(evaluation[0]) == 4
+    assert len(train[0]) == 3
+
+
+def test_contextual_negative_only_training_smoke(tmp_path):
+    write_contextual_dataset(tmp_path / "data", seed=202, per_rule=2)
+    config = {
+        "seed": 7, "device": "cpu",
+        "objective": {"name": "negative_set_log_odds", "mass_budget": 0.01},
+        "model": {
+            "vocab_size": 257, "output_vocab_size": 256, "dim": 32,
+            "n_layers": 1, "ffn_mult": 2, "max_seq_len": 128,
+            "local_kernels": [3, 5], "memory_eps": 1e-5, "dropout": 0.0,
+            "tie_embeddings": True, "checkpoint_layers": False,
+            "use_local_field": True, "use_prefix_memory": True,
+            "use_inhibitory_stream": True, "use_unified_constraint_field": True,
+        },
+        "optimizer": {"lr": 1e-4, "betas": [0.9, 0.95], "weight_decay": 0.0},
+        "training": {"batch_size": 4, "max_steps": 2, "eval_every": 1,
+                     "grad_clip": 1.0, "output_dir": str(tmp_path / "run")},
+    }
+    path = tmp_path / "config.yaml"
+    path.write_text(yaml.safe_dump(config))
+    report = train_contextual(path, tmp_path / "data")
+    assert report["experiment"] == "run33_rule_hidden_contextual_inference"
+    assert report["positive_targets_used_for_optimization"] is False
+    assert report["rule_descriptors_visible_to_optimizer"] is False
+    assert report["metrics"]["held_out_rules"]["samples"] == 24
+    assert (tmp_path / "run" / "checkpoint_final.pt").exists()
