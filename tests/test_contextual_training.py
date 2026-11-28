@@ -1,8 +1,7 @@
 import yaml
-import torch
 
 from data.contextual_inference import write_contextual_dataset
-from training.contextual import ContextualNegativeDataset, evaluate_contextual, train_contextual
+from training.contextual import ContextualNegativeDataset, train_contextual
 
 
 def test_contextual_dataset_loader_keeps_evaluator_labels_out_of_optimizer_view(tmp_path):

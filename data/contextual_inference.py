@@ -49,8 +49,11 @@ def generate_contextual_tasks(*, seed=1337, per_rule=16, train_per_rule=None):
         raise ValueError("per_rule must be positive")
     if train_per_rule is None:
         train_per_rule = per_rule
-    if train_per_rule < 1:
-        raise ValueError("train_per_rule must be positive")
+    if train_per_rule < DEMONSTRATIONS + 1 or per_rule < DEMONSTRATIONS + 1:
+        raise ValueError(
+            f"each split needs at least {DEMONSTRATIONS + 1} contexts per rule "
+            "to keep four distinct demonstrations separate from each query"
+        )
     rng = random.Random(seed)
     result = {name: [] for name in ("train", "validation", "test", "held_out_test")}
     split_rules = _rule_splits()

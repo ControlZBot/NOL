@@ -44,8 +44,26 @@ class ContextualNegativeDataset(Dataset):
                 raise ValueError("contextual evaluator row count mismatch")
             self.legal_masks = np.zeros((len(eval_records), 256), dtype=np.bool_)
             for index, record in enumerate(eval_records):
-                for state in record["legal_next_states"]:
-                    self.legal_masks[index, ord("A") + int(state)] = True
+                if (
+                    record.get("task_id") != self.records[index].get("task_id")
+                    or record.get("context_sha256") != self.records[index].get("context_sha256")
+                ):
+                    raise ValueError("contextual evaluator row does not match optimizer row")
+                legal_states = [int(state) for state in record["legal_next_states"]]
+                if not legal_states or len(legal_states) != len(set(legal_states)):
+                    raise ValueError("contextual evaluator legal states are empty or duplicated")
+                if any(state < 0 or state >= 16 for state in legal_states):
+                    raise ValueError("contextual evaluator legal state is outside the alphabet")
+                for state in legal_states:
+                    self.legal_masks[index, ord("A") + state] = True
+                expected_forbidden = sorted(
+                    set(range(256)) - {ord("A") + state for state in legal_states}
+                )
+                actual_forbidden = sorted(
+                    int(value) for value in self.ids[index, -1][self.mask[index, -1]]
+                )
+                if actual_forbidden != expected_forbidden:
+                    raise ValueError("contextual evaluator and negative labels disagree")
         self.context_hashes = set()
         for index, record in enumerate(self.records):
             context = record["context"].encode("ascii")

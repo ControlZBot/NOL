@@ -37,3 +37,10 @@ def test_contextual_dataset_separates_optimizer_and_evaluator_information(tmp_pa
     assert tokens.shape[0] == ids.shape[0] == mask.shape[0]
     assert np.all(mask[:, :-1] == 0) and np.all(mask[:, -1].any(axis=-1))
     assert np.all(tokens[:, 0] == 256)
+
+
+
+def test_contextual_generator_requires_enough_examples_for_disjoint_demos():
+    import pytest
+    with pytest.raises(ValueError, match="at least 5 contexts per rule"):
+        generate_contextual_tasks(seed=105, per_rule=4, train_per_rule=8)
