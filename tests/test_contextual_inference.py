@@ -20,6 +20,7 @@ def test_run33_contextual_mode_is_wired_into_kaggle_runner():
         "run33_contextual_2demo_gpu.yaml",
         "run33_contextual_gpu.yaml",
         "run33_contextual_8demo_gpu.yaml",
+        "run33_contextual_curriculum_gpu.yaml",
     ):
         assert (root / "configs" / name).is_file()
 

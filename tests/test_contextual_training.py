@@ -73,3 +73,57 @@ def test_contextual_evaluator_rejects_tampered_demonstration_constraints(tmp_pat
     path.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
     with pytest.raises(ValueError, match="demonstration forbidden mask"):
         ContextualNegativeDataset(tmp_path / "data", "test", include_evaluator=True)
+
+
+
+def test_contextual_demonstration_curriculum_trains_on_progressively_longer_contexts(tmp_path):
+    write_contextual_dataset(
+        tmp_path / "data", seed=204, per_rule=6, train_per_rule=6,
+        demonstrations=8,
+    )
+    config = {
+        "seed": 9, "device": "cpu",
+        "objective": {"name": "negative_set_log_odds", "mass_budget": 0.01},
+        "model": {
+            "vocab_size": 257, "output_vocab_size": 256, "dim": 32,
+            "n_layers": 1, "ffn_mult": 2, "max_seq_len": 256,
+            "local_kernels": [3, 5], "memory_eps": 1e-5, "dropout": 0.0,
+            "tie_embeddings": True, "checkpoint_layers": False,
+            "use_local_field": True, "use_prefix_memory": True,
+            "use_inhibitory_stream": True, "use_unified_constraint_field": True,
+        },
+        "optimizer": {"lr": 1e-4, "betas": [0.9, 0.95], "weight_decay": 0.0},
+        "training": {
+            "batch_size": 4, "max_steps": 3, "eval_every": 1,
+            "grad_clip": 1.0, "output_dir": str(tmp_path / "curriculum_run"),
+            "demonstration_curriculum": [
+                {"end_fraction": 1 / 3, "demonstrations": 2},
+                {"end_fraction": 2 / 3, "demonstrations": 4},
+                {"end_fraction": 1.0, "demonstrations": 8},
+            ],
+        },
+    }
+    path = tmp_path / "curriculum.yaml"
+    path.write_text(yaml.safe_dump(config))
+    report = train_contextual(path, tmp_path / "data")
+    assert [row["demonstrations"] for row in report["training_history"]] == [2, 4, 8]
+    assert report["training_plan"]["demonstration_step_counts"] == {"2": 1, "4": 1, "8": 1}
+    assert report["training_plan"]["nominal_token_presentations"] == 4 * (55 + 103 + 199)
+    assert report["positive_targets_used_for_optimization"] is False
+    assert report["rule_descriptors_visible_to_optimizer"] is False
+
+
+def test_contextual_dataset_can_rebuild_shorter_demo_prefixes(tmp_path):
+    write_contextual_dataset(
+        tmp_path / "data", seed=205, per_rule=6, train_per_rule=6,
+        demonstrations=8,
+    )
+    dataset = ContextualNegativeDataset(tmp_path / "data", "train")
+    expected_lengths = {2: 55, 4: 103, 8: 199}
+    for demonstrations, expected_length in expected_lengths.items():
+        dataset.set_demonstration_count(demonstrations)
+        tokens, ids, mask = dataset[0]
+        assert tokens.shape[0] == expected_length
+        assert mask[-1].any()
+        assert not mask[:-1].any()
+        assert ids.shape == mask.shape

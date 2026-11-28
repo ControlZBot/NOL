@@ -42,6 +42,7 @@ class ContextualNegativeDataset(Dataset):
         self.legal_masks = None
         self.rule_ids = None
         self.rule_descriptors = []
+        self.active_demonstrations = None
         eval_records = None
         if include_evaluator:
             eval_records = [json.loads(x) for x in evaluator.read_text().splitlines() if x.strip()]
@@ -167,14 +168,41 @@ class ContextualNegativeDataset(Dataset):
             if len(record["context"]) != len(self.tokens[index]) - 1:
                 raise ValueError("context length mismatch")
 
+    def set_demonstration_count(self, count):
+        count = int(count)
+        maximum = int(self.records[0]["demonstration_count"])
+        if count < 1 or count > maximum:
+            raise ValueError(f"curriculum demonstration count must be between 1 and {maximum}")
+        self.active_demonstrations = count
+
     def __len__(self):
         return len(self.tokens)
 
     def __getitem__(self, index):
+        if self.active_demonstrations is None:
+            tokens_array = self.tokens[index]
+            ids_array = self.ids[index]
+            mask_array = self.mask[index]
+        else:
+            segments = self.records[index]["context"].split(";")
+            count = self.active_demonstrations
+            context = ";".join(segments[:count] + [segments[-2]]) + ";"
+            encoded = np.frombuffer(context.encode("ascii"), dtype=np.uint8)
+            tokens_array = np.empty((len(encoded) + 1,), dtype=np.uint16)
+            tokens_array[0] = 256
+            tokens_array[1:] = encoded.astype(np.uint16)
+            ids_array = np.zeros(
+                (len(tokens_array), self.ids.shape[-1]), dtype=np.uint16
+            )
+            mask_array = np.zeros(
+                (len(tokens_array), self.mask.shape[-1]), dtype=np.bool_
+            )
+            ids_array[-1] = self.ids[index, -1]
+            mask_array[-1] = self.mask[index, -1]
         base = (
-            torch.from_numpy(np.array(self.tokens[index], dtype=np.int64)),
-            torch.from_numpy(np.array(self.ids[index], dtype=np.int64)),
-            torch.from_numpy(np.array(self.mask[index], dtype=np.bool_)),
+            torch.from_numpy(np.array(tokens_array, dtype=np.int64)),
+            torch.from_numpy(np.array(ids_array, dtype=np.int64)),
+            torch.from_numpy(np.array(mask_array, dtype=np.bool_)),
         )
         if self.legal_masks is None:
             return base
@@ -293,6 +321,19 @@ def train_contextual(config_path, data_dir):
         weight_decay=float(config["optimizer"].get("weight_decay", 0.001)),
     )
     max_steps = int(training["max_steps"])
+    curriculum = training.get("demonstration_curriculum", [])
+    previous_end = 0.0
+    for phase in curriculum:
+        end_fraction = float(phase["end_fraction"])
+        demo_count = int(phase["demonstrations"])
+        if (
+            end_fraction <= previous_end or end_fraction > 1.0
+            or demo_count < 1 or demo_count > int(train.records[0]["demonstration_count"])
+        ):
+            raise ValueError("invalid demonstration curriculum phase")
+        previous_end = end_fraction
+    if curriculum and abs(previous_end - 1.0) > 1e-9:
+        raise ValueError("demonstration curriculum must end at fraction 1.0")
     peak_lr = float(config["optimizer"]["lr"])
     warmup_steps = int(training.get("warmup_steps", 0))
     lr_schedule = str(training.get("lr_schedule", "constant"))
@@ -300,6 +341,8 @@ def train_contextual(config_path, data_dir):
     output = Path(training.get("output_dir", "runs/run33_contextual"))
     output.mkdir(parents=True, exist_ok=True)
     history = []
+    demonstration_step_counts = {}
+    nominal_token_presentations = 0
     initial_validation = evaluate_contextual(
         model, validation, batch_size, device, objective
     )
@@ -316,12 +359,30 @@ def train_contextual(config_path, data_dir):
         "validation_loss": best_validation_loss, "step": best_validation_step,
     }, best_checkpoint_path)
     for step in range(max_steps):
+        active_demonstrations = None
+        if curriculum:
+            progress = step / max_steps
+            active_demonstrations = next(
+                int(phase["demonstrations"])
+                for phase in curriculum
+                if progress < float(phase["end_fraction"])
+            )
+            train.set_demonstration_count(active_demonstrations)
         try:
             tokens, ids, mask = next(iterator)
         except StopIteration:
             iterator = iter(loader)
             tokens, ids, mask = next(iterator)
         tokens, ids, mask = tokens.to(device), ids.to(device), mask.to(device)
+        actual_demonstrations = (
+            active_demonstrations
+            if active_demonstrations is not None
+            else int(train.records[0]["demonstration_count"])
+        )
+        demonstration_step_counts[str(actual_demonstrations)] = (
+            demonstration_step_counts.get(str(actual_demonstrations), 0) + 1
+        )
+        nominal_token_presentations += int(tokens.shape[0] * tokens.shape[1])
         model.train()
         lr = _scheduled_learning_rate(
             step, max_steps=max_steps, peak_lr=peak_lr,
@@ -347,7 +408,7 @@ def train_contextual(config_path, data_dir):
         # optimizer momentum; no update is applied without negative gradient.
         if update_applied:
             optimizer.step()
-        row = {"step": step, "learning_rate": lr, "train_loss": float(stats.loss.detach().cpu()),
+        row = {"step": step, "demonstrations": actual_demonstrations, "learning_rate": lr, "train_loss": float(stats.loss.detach().cpu()),
                "train_forbidden_mass": float(stats.negative_mass.cpu()),
                "gradient_norm_pre_clip": gradient_norm_value,
                "gradient_was_clipped": gradient_norm_value > float(training.get("grad_clip", 1.0)),
@@ -389,7 +450,9 @@ def train_contextual(config_path, data_dir):
             "batch_size": batch_size,
             "nominal_example_presentations": max_steps * batch_size,
             "approximate_dataset_passes": max_steps * batch_size / max(1, len(train)),
-            "nominal_token_presentations": max_steps * batch_size * int(train.tokens.shape[1]),
+            "nominal_token_presentations": nominal_token_presentations,
+            "demonstration_step_counts": demonstration_step_counts,
+            "demonstration_curriculum": curriculum,
             "peak_learning_rate": peak_lr,
             "final_learning_rate": _scheduled_learning_rate(
                 max_steps - 1, max_steps=max_steps, peak_lr=peak_lr,

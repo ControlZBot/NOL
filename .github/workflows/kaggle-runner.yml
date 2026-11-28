@@ -49,7 +49,7 @@ on:
           - configs/procedural_experiments/lr_embedding_0_25.yaml
           - configs/procedural_experiments/lr_inhibitory_0_25.yaml
       contextual_config:
-        description: "Run #33 rule-hidden contextual experiment profile"
+        description: "Run #33 rule-hidden contextual profile, including progressive demonstration curriculum"
         type: choice
         required: true
         default: configs/run33_contextual_gpu.yaml

@@ -148,3 +148,19 @@ python tools/run_contextual_seed_sweep.py \
 
 The CI test exercises the orchestration with two tiny CPU seeds; it does not
 replace the three-seed GPU experiment. No GPU seed sweep has been launched.
+
+
+### Progressive demonstration curriculum
+
+A separate `configs/run33_contextual_curriculum_gpu.yaml` profile trains on
+the 8-demonstration dataset while exposing progressively longer prefixes:
+2 demonstrations for the first 25% of steps, 4 for the next 35%, and all 8
+for the final 40%. Query negatives remain unchanged; only the amount of
+demonstration context changes. Validation and test always use the full
+8-demonstration context.
+
+The curriculum profile uses 2,308 steps at batch size four. Its phase lengths
+(577, 808, 923 steps) are chosen to keep total nominal token presentations
+within about 0.1% of the fixed 8-demonstration 1,500-step profile. The trainer
+records the actual demonstration count and token presentations per run.
+This is a separate ablation, not the default training recipe.
