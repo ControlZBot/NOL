@@ -14,6 +14,7 @@ from architecture.model import ModelConfig, NOLFieldNetwork
 from data.procedural_constraints import TransitionRules, shortest_path_next_states, verify_path
 from objectives.procedural import compute_procedural_objective
 from training.procedural import _scheduled_learning_rate
+from training.gradient_clipping import clip_gradients_
 
 
 class ContextualNegativeDataset(Dataset):
@@ -413,12 +414,19 @@ def train_contextual(config_path, data_dir):
         if not torch.isfinite(stats.loss):
             raise FloatingPointError(f"non-finite contextual loss at step {step}")
         stats.loss.backward()
-        grad_norm = torch.nn.utils.clip_grad_norm_(
-            model.parameters(), float(training.get("grad_clip", 1.0))
+        clipping_mode = str(training.get("gradient_clip_mode", "global"))
+        clip_value = float(training.get("grad_clip", 1.0))
+        clipping = clip_gradients_(
+            model.parameters(),
+            mode=clipping_mode,
+            max_norm=clip_value,
+            agc_clip_factor=clip_value,
+            eps=float(training.get("gradient_clip_eps", 1.0e-3)),
+            skip_1d=bool(training.get("gradient_clip_skip_1d", True)),
         )
-        if not torch.isfinite(grad_norm):
+        gradient_norm_value = clipping["pre_clip_global_norm"]
+        if not np.isfinite(gradient_norm_value) or not np.isfinite(clipping["post_clip_global_norm"]):
             raise FloatingPointError(f"non-finite contextual gradient at step {step}")
-        gradient_norm_value = float(grad_norm.detach().cpu())
         update_applied = gradient_norm_value > 0.0
         # A zero-signal batch must not trigger AdamW weight decay or stale
         # optimizer momentum; no update is applied without negative gradient.
@@ -427,7 +435,14 @@ def train_contextual(config_path, data_dir):
         row = {"step": step, "demonstrations": actual_demonstrations, "learning_rate": lr, "train_loss": float(stats.loss.detach().cpu()),
                "train_forbidden_mass": float(stats.negative_mass.cpu()),
                "gradient_norm_pre_clip": gradient_norm_value,
-               "gradient_was_clipped": gradient_norm_value > float(training.get("grad_clip", 1.0)),
+               "gradient_norm_post_clip": clipping["post_clip_global_norm"],
+               "gradient_was_clipped": clipping["clipped_parameter_count"] > 0,
+               "gradient_clip_mode": clipping_mode,
+               "gradient_clipped_parameter_count": clipping["clipped_parameter_count"],
+               "gradient_eligible_parameter_count": clipping["eligible_parameter_count"],
+               "gradient_clipped_parameter_fraction": clipping["clipped_parameter_fraction"],
+               "gradient_mean_clip_scale": clipping["mean_clip_scale"],
+               "gradient_min_clip_scale": clipping["min_clip_scale"],
                "optimizer_update_applied": update_applied}
         interval = int(training.get("eval_every", 0))
         if interval and (step + 1) % interval == 0:

@@ -17,6 +17,7 @@ from data.procedural_constraints import TransitionRules, verify_negative_labels,
 from data.audit import sha256_file
 from objectives.procedural import compute_procedural_objective
 from training.amp import make_grad_scaler
+from training.gradient_clipping import clip_gradients_
 from training.checkpoint import save_checkpoint, load_checkpoint
 from training.sampler import (
     StatefulRandomSampler, BalancedConstraintCurriculumSampler,
@@ -934,15 +935,18 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                     group_squared_norms[name].sqrt() for name in group_names
                 ]).detach().cpu().tolist()
                 group_gradient_norms = dict(zip(group_names, group_values))
-            grad_norm = torch.nn.utils.clip_grad_norm_(
-                model.parameters(), grad_clip
+            clipping_mode = str(training.get("gradient_clip_mode", "global"))
+            clipping = clip_gradients_(
+                model.parameters(),
+                mode=clipping_mode,
+                max_norm=grad_clip,
+                agc_clip_factor=grad_clip,
+                eps=float(training.get("gradient_clip_eps", 1.0e-3)),
+                skip_1d=bool(training.get("gradient_clip_skip_1d", True)),
             )
-            grad_norm_value = float(grad_norm)
-            gradient_was_clipped = grad_norm_value > grad_clip
-            gradient_clip_scale_estimate = (
-                min(1.0, grad_clip / grad_norm_value)
-                if grad_norm_value > 0.0 else 1.0
-            )
+            grad_norm_value = clipping["pre_clip_global_norm"]
+            gradient_was_clipped = clipping["clipped_parameter_count"] > 0
+            gradient_clip_scale_estimate = clipping["min_clip_scale"]
             zero_gradient_batch = grad_norm_value <= 0.0
             if not math.isfinite(grad_norm_value):
                 optimizer.zero_grad(set_to_none=True)
@@ -975,9 +979,14 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 "loss": mean_loss_value,
                 "gradient_norm": grad_norm_value,
                 "gradient_norm_pre_clip": grad_norm_value,
-                "gradient_norm_post_clip": min(grad_norm_value, grad_clip),
+                "gradient_norm_post_clip": clipping["post_clip_global_norm"],
                 "gradient_was_clipped": gradient_was_clipped,
+                "gradient_clip_mode": clipping_mode,
                 "gradient_clip_scale_estimate": gradient_clip_scale_estimate,
+                "gradient_clipped_parameter_count": clipping["clipped_parameter_count"],
+                "gradient_eligible_parameter_count": clipping["eligible_parameter_count"],
+                "gradient_clipped_parameter_fraction": clipping["clipped_parameter_fraction"],
+                "gradient_mean_clip_scale": clipping["mean_clip_scale"],
                 "zero_gradient_batch": zero_gradient_batch,
                 "gradient_group_norms": group_gradient_norms,
                 "mean_forbidden_mass": mean_forbidden_value,

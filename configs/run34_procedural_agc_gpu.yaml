@@ -1,0 +1,46 @@
+# 6,000-step goal-conditioned diagnostic: full unique context pool for 24 seen rule pairs and 12 held-out recombinations.
+# This is a bounded architecture/training-path experiment, not language-model training.
+seed: 1337
+objective:
+  name: negative_set_log_odds
+  mass_budget: 0.01
+model:
+  vocab_size: 257
+  output_vocab_size: 256
+  dim: 768
+  n_layers: 14
+  ffn_mult: 2
+  max_seq_len: 27
+  local_kernels: [3, 9, 27]
+  memory_eps: 1.0e-5
+  dropout: 0.05
+  tie_embeddings: true
+  checkpoint_layers: true
+  use_local_field: true
+  use_prefix_memory: true
+  use_inhibitory_stream: true
+  use_unified_constraint_field: true
+optimizer:
+  lr: 0.00003
+  betas: [0.9, 0.95]
+  eps: 1.0e-8
+  weight_decay: 0.001
+training:
+  batch_size: 4
+  grad_accum: 2
+  warmup_steps: 100
+  lr_schedule: cosine
+  min_lr_ratio: 0.15
+  gradient_log_every: 50
+  max_steps: 6000
+  eval_every: 200
+  full_eval_every: 600
+  save_every: 1500
+  grad_clip: 0.01  # AGC relative-norm factor, not a global norm threshold
+  gradient_clip_mode: adaptive
+  gradient_clip_eps: 1.0e-3
+  gradient_clip_skip_1d: true
+  num_workers: 0
+  amp: false  # FP32 diagnostic after observed FP16 gradient overflow
+  require_cuda: true
+  output_dir: runs/nol_run34_run31_baseline_adaptive_clipping_2026_11_28
