@@ -13,7 +13,7 @@ model:
   max_seq_len: 27
   local_kernels: [3, 9, 27]
   memory_eps: 1.0e-5
-  dropout: 0.0
+  dropout: 0.05
   tie_embeddings: true
   checkpoint_layers: true
   use_local_field: true
@@ -24,16 +24,19 @@ optimizer:
   lr: 0.00003
   betas: [0.9, 0.95]
   eps: 1.0e-8
-  weight_decay: 0.0
+  weight_decay: 0.001
 training:
   batch_size: 4
   grad_accum: 2
   warmup_steps: 30
-  max_steps: 1500
+  lr_schedule: cosine
+  min_lr_ratio: 0.15
+  gradient_log_every: 25
+  max_steps: 1800
   eval_every: 100
-  save_every: 500
+  save_every: 600
   grad_clip: 1.0
   num_workers: 0
   amp: false  # FP32 diagnostic after observed FP16 gradient overflow
   require_cuda: true
-  output_dir: runs/nol_procedural_goal_conditioned_gpu_2026_11_27
+  output_dir: runs/nol_procedural_goal_conditioned_gpu_run31_balanced_2026_11_28
