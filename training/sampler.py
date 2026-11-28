@@ -188,7 +188,11 @@ class BalancedConstraintCurriculumSampler(StatefulRandomSampler):
             count = self._eligible_count()
             selected = []
             for indices in self.groups.values():
-                ranked = sorted(indices, key=lambda i: (self.difficulty[i], i))
+                tie_order = torch.randperm(len(indices), generator=self.generator).tolist()
+                shuffled = [indices[position] for position in tie_order]
+                # Stable sorting randomizes ties while still prioritizing the
+                # lower-difficulty proxy values.
+                ranked = sorted(shuffled, key=lambda i: self.difficulty[i])
                 selected.extend(ranked[:count])
             permutation = torch.randperm(len(selected), generator=self.generator).tolist()
             self.order = [selected[i] for i in permutation]
