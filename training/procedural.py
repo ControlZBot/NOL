@@ -18,7 +18,7 @@ from data.audit import sha256_file
 from objectives.procedural import compute_procedural_objective
 from training.amp import make_grad_scaler
 from training.checkpoint import save_checkpoint, load_checkpoint
-from training.sampler import StatefulRandomSampler, create_iterator_preserving_rng
+from training.sampler import (\n    StatefulRandomSampler, BalancedConstraintCurriculumSampler,\n    create_iterator_preserving_rng,\n)
 
 
 @contextmanager
@@ -641,7 +641,25 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = NOLFieldNetwork(model_config).to(device)
     generator = torch.Generator().manual_seed(seed + 101)
-    sampler = StatefulRandomSampler(train_data, generator=generator)
+    curriculum_config = dict(training.get("curriculum", {}))
+    if curriculum_config.get("enabled", False):
+        # The count of explicitly forbidden bytes is used only as a staged
+        # sampling proxy: rows with fewer forbidden classes enter first.
+        # Sampling remains balanced within every rule signature.
+        difficulty = [
+            float(len(train_data.ids[index, -1][train_data.mask[index, -1]]))
+            for index in range(len(train_data))
+        ]
+        sampler = BalancedConstraintCurriculumSampler(
+            train_data,
+            difficulty,
+            train_data.rule_signature_by_sample,
+            generator=generator,
+            initial_fraction=float(curriculum_config.get("initial_fraction", 0.25)),
+            progress=0.0,
+        )
+    else:
+        sampler = StatefulRandomSampler(train_data, generator=generator)
     batch_size = int(training.get("batch_size", 2))
     accumulation = int(training.get("grad_accum", 1))
     max_steps = int(training["max_steps"])
@@ -701,6 +719,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
             "batch_size", "grad_accum", "warmup_steps", "max_steps",
             "amp", "grad_clip", "lr_schedule", "min_lr_ratio",
             "gradient_log_every", "full_eval_every",
+            "curriculum",
         )},
         "seed": seed,
     }
@@ -777,6 +796,10 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 try:
                     micro_batches.append(next(iterator))
                 except StopIteration:
+                    if isinstance(sampler, BalancedConstraintCurriculumSampler):
+                        sampler.set_progress(
+                            min(1.0, step / max(1, max_steps - 1))
+                        )
                     iterator = create_iterator_preserving_rng(loader)
                     micro_batches.append(next(iterator))
             lr = _scheduled_learning_rate(

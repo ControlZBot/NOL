@@ -453,3 +453,55 @@ def test_constant_learning_rate_preserves_previous_warmup_behavior():
         99, max_steps=100, peak_lr=1e-4,
         warmup_steps=10, schedule="constant",
     ) == pytest.approx(1e-4)
+
+
+def test_balanced_constraint_curriculum_preserves_rule_balance_and_expands(tmp_path):
+    from training.sampler import BalancedConstraintCurriculumSampler
+
+    class Rows:
+        def __len__(self):
+            return 12
+
+    groups = ["a"] * 4 + ["b"] * 4 + ["c"] * 4
+    difficulty = [1, 2, 3, 4] * 3
+    generator = torch.Generator().manual_seed(17)
+    sampler = BalancedConstraintCurriculumSampler(
+        Rows(), difficulty, groups, generator=generator,
+        initial_fraction=0.25, progress=0.0,
+    )
+    first = list(iter(sampler))
+    assert len(first) == 3
+    assert {groups[index] for index in first} == {"a", "b", "c"}
+    assert all(difficulty[index] == 1 for index in first)
+    state = sampler.state_dict()
+    restored = BalancedConstraintCurriculumSampler(
+        Rows(), difficulty, groups,
+        generator=torch.Generator().manual_seed(17),
+        initial_fraction=0.25, progress=0.0,
+    )
+    restored.load_state_dict(state)
+    assert restored.state_dict() == state
+
+    sampler.set_progress(0.5)
+    middle = list(iter(sampler))
+    assert len(middle) == 9
+    assert {groups[index] for index in middle} == {"a", "b", "c"}
+    assert all(sum(groups[index] == group for index in middle) == 3 for group in "abc")
+
+    sampler.set_progress(1.0)
+    full = list(iter(sampler))
+    assert len(full) == 12
+    assert set(full) == set(range(12))
+
+
+def test_balanced_constraint_curriculum_rejects_unequal_rule_groups():
+    from training.sampler import BalancedConstraintCurriculumSampler
+
+    class Rows:
+        def __len__(self):
+            return 3
+
+    with pytest.raises(ValueError, match="equal examples per group"):
+        BalancedConstraintCurriculumSampler(
+            Rows(), [1, 2, 3], ["a", "a", "b"]
+        )

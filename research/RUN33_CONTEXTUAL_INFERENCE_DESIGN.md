@@ -1,65 +1,46 @@
-# Run #33 design: contextual constraint inference from negative demonstrations
+# Run #33: contextual inference and curriculum comparison
 
-Status: design specification only. No generator, configuration, or launch is
-enabled by this document.
+Status: design track. Run #32 remains the symbolic-descriptor baseline. The curriculum config added alongside this document is a separate Run #32 sampler ablation; it does not change the default config.
 
-## Question
+## Why a new dataset is needed
 
-Can NOL transfer a constraint to a new query when the context contains
-forbidden-only examples, rather than a symbolic header that directly names the
-transition steps?
+Run #32's input directly encodes state count, transition steps, source, and goal. It tests compositional generalization with explicit rule metadata. It cannot establish that NOL inferred a hidden rule from examples.
 
-## Proposed record
+Run #33 removes the symbolic rule header. Each input contains several demonstrations followed by a query:
 
-A context is a sequence of structured byte records:
+- Each demonstration provides a source state, a goal state, and an explicit forbidden-next-state set.
+- Demonstrations never provide a legal successor, positive action, next state, route, or solution path.
+- The query provides its source and goal, but no rule descriptor.
+- The optimizer receives only the query's explicitly verified forbidden-byte set. Evaluator-only legal states and shortest paths remain outside the training loader.
 
-- Demonstration header: source state and goal state.
-- Demonstration negatives: an explicit list of forbidden next-state bytes.
-- Query header: a new source and goal, without the rule-step descriptor.
-- Query supervision: the query's explicitly forbidden next-byte set only.
+A rule family is sampled once per context, and demonstrations/query are generated under that same hidden family. Context families, not just individual rows, must be split to prevent near-duplicate leakage.
 
-The demonstration records contain no legal successor, positive action, next
-state, route, or solution path. The optimizer receives only the query negative
-set. Demonstrations are generated from independently sampled contexts under
-the same hidden rule family.
+## Dataset tracks
 
-## Leakage controls
+1. **Contextual transfer, seen families:** train and evaluate on disjoint demonstration/query contexts from the same rule signatures.
+2. **Compositional transfer:** hold out combinations of primitive transition steps while keeping each primitive visible in training.
+3. **Rule-family transfer:** reserve a rule family or operator combination entirely for evaluation where the finite-state support permits it.
+4. **Context ablations:** remove demonstrations, shuffle demonstration order, move the relevant demonstration farther away, and replace demonstrations with unrelated contexts. These are evaluation-only interventions.
 
-1. Keep each rule signature and demonstration-context family in a documented
-   split manifest.
-2. Hold out rule combinations for compositional transfer; separately reserve a
-   test where rule families are absent from training if reachable support
-   allows it.
-3. Ensure query contexts never occur among demonstrations or other splits.
-4. Keep evaluator-only shortest paths and legal-set metadata out of the training
-   loader and optimizer.
-5. Hash every generated record and preserve the generator seed.
-6. Verify forbidden sets against the formal transition rules before writing.
-7. Do not treat unobserved moves as forbidden unless the formal generator
-   explicitly certifies them as invalid.
-8. Keep demonstration construction byte-level and deterministic; version the
-   serialization format.
+Keep 64-, 128-, and 256-byte profiles separate. Length must come from adding semantically meaningful demonstrations, never padding. Each serialized record must have explicit delimiters and a versioned schema.
 
-## Length schedule
+## Label and provenance contract
 
-Build semantically meaningful contexts at 64, 128, and 256 bytes by varying the
-number of prior demonstrations, not by padding. Each length profile is a
-separate dataset contract and configuration. Measure whether performance depends
-on relevant demonstrations far back in the context by adding controlled
-position/permutation tests.
+- Generate forbidden labels from the formal transition graph and query goal.
+- Verify every marked negative before writing the dataset.
+- Never infer that an unobserved action is forbidden.
+- Hash each record, store the generator seed and split assignment, and maintain disjoint context-family manifests.
+- Keep solution paths, legal successors, and full transition rules in evaluator-only files.
+- Ensure no evaluator-only fields are imported by the training Dataset.
+- Assert that only the query position carries optimizer labels.
+- Include a byte-level audit that confirms no symbolic rule descriptor appears in the serialized input.
 
-## Evaluation
+## Curriculum experiment
 
-Report in-distribution and held-out rule combinations separately, plus
-per-rule forbidden mass, legal mass, top-1 legality, entropy, calibration,
-context-ablation deltas, and performance as the relevant demonstration moves
-farther from the query.
+The separate procedural_gpu_curriculum.yaml is an ablation on the existing Run #32 dataset, not the Run #33 curriculum. It uses a balanced per-rule curriculum based on negative-set cardinality as a transparent sampling proxy: rows with fewer forbidden classes are introduced first, then the eligible fraction expands linearly from 25% to 100% over training.
 
-This is still a finite formal-task experiment. It can test contextual
-constraint transfer; it cannot establish natural-language learning or general
-reasoning.
+This proxy is not a ground-truth difficulty score. It may correlate with constraint density and rule structure. The curriculum must be compared against the unchanged uniform sampler on identical data, seed, model, objective, steps, and evaluation. Report per-rule metrics and sample exposure. Do not select curriculum as default from a single seed.
 
-## Gate
+## Run gate
 
-Do not launch until the data generator, data audit, split-leakage tests, NOL-only
-optimizer contract, and CPU smoke test all pass.
+Do not start a GPU run until the new generator, dataset loader, leakage tests, negative-label audits, CPU smoke test, and serialization audit pass. Then compare uniform and curriculum sampling across at least three independent seeds. The contextual-inference experiment is a finite formal-task test, not evidence of natural-language learning or general reasoning.
