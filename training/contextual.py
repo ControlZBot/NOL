@@ -275,6 +275,21 @@ def train_contextual(config_path, data_dir):
     output = Path(training.get("output_dir", "runs/run33_contextual"))
     output.mkdir(parents=True, exist_ok=True)
     history = []
+    initial_validation = evaluate_contextual(
+        model, validation, batch_size, device, objective
+    )
+    best_validation_loss = float(initial_validation["negative_set_loss"])
+    best_validation_step = -1
+    best_state = {
+        name: tensor.detach().cpu().clone()
+        for name, tensor in model.state_dict().items()
+    }
+    best_checkpoint_path = output / "checkpoint_best_validation.pt"
+    torch.save({
+        "model": best_state, "config": config, "seed": seed,
+        "selection_metric": "validation.negative_set_loss",
+        "validation_loss": best_validation_loss, "step": best_validation_step,
+    }, best_checkpoint_path)
     for step in range(max_steps):
         try:
             tokens, ids, mask = next(iterator)
@@ -307,8 +322,29 @@ def train_contextual(config_path, data_dir):
                "optimizer_update_applied": update_applied}
         interval = int(training.get("eval_every", 0))
         if interval and (step + 1) % interval == 0:
-            row["validation"] = evaluate_contextual(model, validation, batch_size, device, objective)
+            validation_metrics = evaluate_contextual(
+                model, validation, batch_size, device, objective
+            )
+            row["validation"] = validation_metrics
+            validation_loss = float(validation_metrics["negative_set_loss"])
+            if validation_loss < best_validation_loss:
+                best_validation_loss = validation_loss
+                best_validation_step = step
+                best_state = {
+                    name: tensor.detach().cpu().clone()
+                    for name, tensor in model.state_dict().items()
+                }
+                torch.save({
+                    "model": best_state, "config": config, "seed": seed,
+                    "selection_metric": "validation.negative_set_loss",
+                    "validation_loss": best_validation_loss, "step": best_validation_step,
+                }, best_checkpoint_path)
         history.append(row)
+    torch.save({
+        "model": {name: tensor.detach().cpu() for name, tensor in model.state_dict().items()},
+        "config": config, "seed": seed, "step": max_steps - 1,
+    }, output / "checkpoint_final.pt")
+    model.load_state_dict(best_state)
     report = {
         "experiment": "run33_rule_hidden_contextual_inference",
         "seed": seed, "objective": objective,
@@ -323,13 +359,25 @@ def train_contextual(config_path, data_dir):
             "held_out_rules": evaluate_contextual(model, heldout, batch_size, device, objective),
         },
         "training_history": history,
+        "initial_validation": initial_validation,
+        "checkpoint_selection": {
+            "metric": "validation.negative_set_loss",
+            "best_step": best_validation_step,
+            "best_validation_loss": best_validation_loss,
+            "checkpoint_file": best_checkpoint_path.name,
+            "test_splits_used_for_selection": False,
+        },
         "optimizer_update_count": sum(bool(row["optimizer_update_applied"]) for row in history),
         "zero_gradient_steps": sum(not bool(row["optimizer_update_applied"]) for row in history),
         "gradient_clipped_steps": sum(bool(row["gradient_was_clipped"]) for row in history),
         "positive_targets_used_for_optimization": False,
         "rule_descriptors_visible_to_optimizer": False,
     }
-    torch.save({"model": model.state_dict(), "config": config, "seed": seed},
-               output / "checkpoint_final.pt")
+    (output / "best_validation.json").write_text(json.dumps({
+        "selection_metric": "validation.negative_set_loss",
+        "best_step": best_validation_step,
+        "best_validation_loss": best_validation_loss,
+        "test_splits_used_for_selection": False,
+    }, indent=2), encoding="utf-8")
     (output / "test_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
