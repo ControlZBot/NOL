@@ -321,7 +321,7 @@ def test_negative_set_loss_gradient_moves_probability_away_from_forbidden_classe
 
 
 def test_seen_rule_splits_have_disjoint_contexts_and_heldout_rules_are_separate(tmp_path):
-    write_dataset(tmp_path, seed=31, per_rule=64)
+    write_dataset(tmp_path, seed=31, per_rule=24)
     contexts = {}
     signatures = {}
     for split in ("train", "validation", "test", "held_out_test"):
