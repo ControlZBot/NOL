@@ -27,3 +27,18 @@ def test_run34_uses_run31_recipe_with_adaptive_gradient_clipping():
         encoding="utf-8"
     )
     assert "configs/run34_procedural_agc_gpu.yaml" in workflow
+
+
+
+def test_run34_is_the_safe_default_and_has_queue_time_budget():
+    root = Path(__file__).resolve().parents[1]
+    workflow = (root / ".github" / "workflows" / "kaggle-runner.yml").read_text(
+        encoding="utf-8"
+    )
+
+    assert "default: configs/run34_procedural_agc_gpu.yaml" in workflow
+    assert "inputs.procedural_config || 'configs/run34_procedural_agc_gpu.yaml'" in workflow
+    assert "KAGGLE_TIMEOUT=10800" in workflow
+    assert "MAX_POLLS=$((KAGGLE_TIMEOUT / 60 + 60))" in workflow
+    assert "timeout-minutes: 300" in workflow
+    assert 'echo "Selected procedural config: $INPUT_PROCEDURAL_CONFIG"' in workflow

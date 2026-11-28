@@ -34,7 +34,7 @@ on:
         description: "Config for a bounded procedural diagnostic; only used when mode=procedural"
         type: choice
         required: true
-        default: configs/procedural_gpu.yaml
+        default: configs/run34_procedural_agc_gpu.yaml
         options:
           - configs/procedural_gpu.yaml
           - configs/run34_procedural_agc_gpu.yaml
@@ -83,10 +83,10 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
       INPUT_SOURCE_BRANCH: ${{ inputs.source_branch || '' }}
-      INPUT_PROCEDURAL_CONFIG: ${{ inputs.procedural_config || 'configs/procedural_gpu.yaml' }}
+      INPUT_PROCEDURAL_CONFIG: ${{ inputs.procedural_config || 'configs/run34_procedural_agc_gpu.yaml' }}
       INPUT_CONTEXTUAL_CONFIG: ${{ inputs.contextual_config || 'configs/run33_contextual_gpu.yaml' }}
       REQUESTED_MODE: ${{ inputs.mode || 'auto' }}
       RESEARCH_DATASET_ID: ${{ inputs.research_dataset_id || '' }}
@@ -233,9 +233,9 @@ jobs:
               KAGGLE_TIMEOUT=3600
               ;;
             procedural)
-              # Run #31 hit the 60-minute cap before its 6,000-step target.
-              # Allow 90 minutes for the bounded Run #32 diagnostic.
-              KAGGLE_TIMEOUT=5400
+              # Give Run #34 up to 3 hours of Kaggle execution time. The GitHub poller
+              # adds a separate 60-minute queue allowance below.
+              KAGGLE_TIMEOUT=10800
               ;;
             contextual)
               # Run #33 uses a separate rule-hidden data pipeline and trainer.
@@ -340,6 +340,10 @@ jobs:
               json.dump(metadata, f, indent=2)
           PY
           echo "Selected NOL experiment: $MODE"
+          if [[ "$MODE" == "procedural" ]]; then
+            test -f "$INPUT_PROCEDURAL_CONFIG" || { echo "Selected procedural config does not exist: $INPUT_PROCEDURAL_CONFIG"; exit 1; }
+            echo "Selected procedural config: $INPUT_PROCEDURAL_CONFIG"
+          fi
 
       - name: Submit Kaggle run
         if: env.SELECTED_MODE != 'collect'
@@ -354,7 +358,7 @@ jobs:
         run: |
           set -euo pipefail
           KERNEL_ID="${KAGGLE_USERNAME,,}/nol-100-runner"
-          MAX_POLLS=$((KAGGLE_TIMEOUT / 60 + 15))
+          MAX_POLLS=$((KAGGLE_TIMEOUT / 60 + 60))
           for attempt in $(seq 1 "$MAX_POLLS"); do
             STATUS="$(kaggle kernels status "$KERNEL_ID" 2>&1 || true)"
             echo "Kaggle status check $attempt: $STATUS"
