@@ -64,6 +64,11 @@ training:
     report = train_procedural(config_path, tmp_path / "data")
     assert report["status"] == "completed"
     assert report["steps"] == 2
+    assert report["training_plan"]["optimizer_steps"] == 2
+    assert report["training_plan"]["unique_training_examples"] == 12
+    assert report["training_plan"]["effective_batch_size"] == 2
+    assert report["training_plan"]["nominal_example_presentations"] == 4
+    assert report["training_plan"]["approximate_dataset_passes"] == pytest.approx(4 / 12)
     assert report["test"]["explicit_negative_class_count"] > 0
     assert (tmp_path / "run" / "checkpoint_final.pt").exists()
     test_report = json.loads((tmp_path / "run" / "test_report.json").read_text())
