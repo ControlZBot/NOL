@@ -1,5 +1,5 @@
-# 6,000-step goal-conditioned diagnostic: full unique context pool for 24 seen rule pairs and 12 held-out recombinations.
-# This is a bounded architecture/training-path experiment, not language-model training.
+# Run #34: Run #31 model/objective/optimizer recipe with the current Run #32 balanced v3 rule-composition dataset.
+# This isolates adaptive gradient clipping; it is not language-model training.
 seed: 1337
 objective:
   name: negative_set_log_odds
@@ -43,4 +43,4 @@ training:
   num_workers: 0
   amp: false  # FP32 diagnostic after observed FP16 gradient overflow
   require_cuda: true
-  output_dir: runs/nol_run34_run31_baseline_adaptive_clipping_2026_11_28
+  output_dir: runs/nol_run34_run31_recipe_run32_data_agc_2026_11_28
