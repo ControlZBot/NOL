@@ -78,7 +78,7 @@ def test_contextual_evaluator_rejects_tampered_demonstration_constraints(tmp_pat
 
 def test_contextual_demonstration_curriculum_trains_on_progressively_longer_contexts(tmp_path):
     write_contextual_dataset(
-        tmp_path / "data", seed=204, per_rule=6, train_per_rule=6,
+        tmp_path / "data", seed=204, per_rule=9, train_per_rule=9,
         demonstrations=8,
     )
     config = {
@@ -115,7 +115,7 @@ def test_contextual_demonstration_curriculum_trains_on_progressively_longer_cont
 
 def test_contextual_dataset_can_rebuild_shorter_demo_prefixes(tmp_path):
     write_contextual_dataset(
-        tmp_path / "data", seed=205, per_rule=6, train_per_rule=6,
+        tmp_path / "data", seed=205, per_rule=9, train_per_rule=9,
         demonstrations=8,
     )
     dataset = ContextualNegativeDataset(tmp_path / "data", "train")
