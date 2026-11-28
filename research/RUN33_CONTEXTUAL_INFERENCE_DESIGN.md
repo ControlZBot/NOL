@@ -71,3 +71,17 @@ so each profile fits within the 64-, 128-, and 256-token model windows without
 padding. Demonstrations are sampled only from their own split's disjoint
 source/goal pool. The GPU profiles are separate configurations; comparisons
 must keep seed, rule split, objective, optimizer, and steps matched.
+
+
+### Evaluation audit additions
+
+The evaluator-only loader now recomputes every demonstration's forbidden-state
+mask from the hidden formal transition rules, checks that the serialized
+demonstration fields match evaluator metadata, recomputes the query's legal
+successors, verifies the solution path, and checks that evaluator rows align
+with optimizer records by task ID and context hash. These checks are evaluation
+side only; the optimizer dataset loader does not load rule definitions.
+
+The trainer reports aggregate forbidden mass, legal mass, and top-1 legal
+accuracy, plus the same metrics per rule signature. This makes held-out
+compositional failures visible instead of hiding them inside one aggregate.

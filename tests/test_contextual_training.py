@@ -1,4 +1,6 @@
+import json
 import yaml
+import pytest
 
 from data.contextual_inference import write_contextual_dataset
 from training.contextual import ContextualNegativeDataset, train_contextual
@@ -9,7 +11,7 @@ def test_contextual_dataset_loader_keeps_evaluator_labels_out_of_optimizer_view(
     train = ContextualNegativeDataset(tmp_path / "data", "train")
     evaluation = ContextualNegativeDataset(tmp_path / "data", "test", include_evaluator=True)
     assert len(train) == 144
-    assert len(evaluation[0]) == 4
+    assert len(evaluation[0]) == 5
     assert len(train[0]) == 3
 
 
@@ -37,4 +39,20 @@ def test_contextual_negative_only_training_smoke(tmp_path):
     assert report["positive_targets_used_for_optimization"] is False
     assert report["rule_descriptors_visible_to_optimizer"] is False
     assert report["metrics"]["held_out_rules"]["samples"] == 72
+    assert len(report["metrics"]["held_out_rules"]["per_rule"]) == 12
+    assert all(
+        item["samples"] == 6
+        for item in report["metrics"]["held_out_rules"]["per_rule"].values()
+    )
+    assert report["optimizer_update_count"] + report["zero_gradient_steps"] == 2
     assert (tmp_path / "run" / "checkpoint_final.pt").exists()
+
+
+def test_contextual_evaluator_rejects_tampered_demonstration_constraints(tmp_path):
+    write_contextual_dataset(tmp_path / "data", seed=203, per_rule=6)
+    path = tmp_path / "data" / "contextual_evaluator_test.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    rows[0]["demonstrations"][0]["forbidden_states"] = []
+    path.write_text("\n".join(json.dumps(row) for row in rows) + "\n")
+    with pytest.raises(ValueError, match="demonstration forbidden mask"):
+        ContextualNegativeDataset(tmp_path / "data", "test", include_evaluator=True)

@@ -1,6 +1,7 @@
 """Minimal, auditable Run #33 trainer for rule-hidden contextual tasks."""
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import yaml
 from torch.utils.data import Dataset, DataLoader
 
 from architecture.model import ModelConfig, NOLFieldNetwork
+from data.procedural_constraints import TransitionRules, shortest_path_next_states, verify_path
 from objectives.procedural import compute_procedural_objective
 
 
@@ -37,23 +39,71 @@ class ContextualNegativeDataset(Dataset):
         if len(self.records) != len(self.tokens):
             raise ValueError("contextual metadata row count mismatch")
         self.legal_masks = None
+        self.rule_ids = None
+        self.rule_descriptors = []
         eval_records = None
         if include_evaluator:
             eval_records = [json.loads(x) for x in evaluator.read_text().splitlines() if x.strip()]
             if len(eval_records) != len(self.tokens):
                 raise ValueError("contextual evaluator row count mismatch")
             self.legal_masks = np.zeros((len(eval_records), 256), dtype=np.bool_)
+            rule_key_to_id = {}
+            row_rule_ids = []
             for index, record in enumerate(eval_records):
+                optimizer_record = self.records[index]
                 if (
-                    record.get("task_id") != self.records[index].get("task_id")
-                    or record.get("context_sha256") != self.records[index].get("context_sha256")
+                    record.get("task_id") != optimizer_record.get("task_id")
+                    or record.get("context_sha256") != optimizer_record.get("context_sha256")
                 ):
                     raise ValueError("contextual evaluator row does not match optimizer row")
+                segments = optimizer_record["context"].split(";")
+                demo_records = record.get("demonstrations", [])
+                if len(demo_records) != optimizer_record.get("demonstration_count"):
+                    raise ValueError("evaluator demonstrations do not match optimizer context")
+                rule_data = record["rules"]
+                rules = TransitionRules(
+                    state_count=rule_data["state_count"],
+                    step_sizes=tuple(rule_data["step_sizes"]),
+                    require_even_source_for_step=rule_data.get("require_even_source_for_step"),
+                )
+                for demo_index, demo in enumerate(demo_records):
+                    fields = segments[demo_index].split(":")
+                    pair = fields[1]
+                    source, goal = ord(pair[0]) - ord("A"), ord(pair[2]) - ord("A")
+                    if (
+                        demo.get("source") != source or demo.get("goal") != goal
+                        or source < 0 or goal < 0 or source >= rules.state_count
+                        or goal >= rules.state_count or pair[1] != ">"
+                    ):
+                        raise ValueError("evaluator demonstration does not match serialized context")
+                    legal_demo = set(shortest_path_next_states(rules, source, goal))
+                    expected_demo_forbidden = set(range(rules.state_count)) - legal_demo
+                    actual_demo_forbidden = set(int(x) for x in demo["forbidden_states"])
+                    expected_bits = "".join(
+                        "0" if state in legal_demo else "1"
+                        for state in range(rules.state_count)
+                    )
+                    if (
+                        fields[2] != expected_bits
+                        or actual_demo_forbidden != expected_demo_forbidden
+                    ):
+                        raise ValueError("demonstration forbidden mask fails formal rule audit")
+                query_fields = segments[-2].split(":")[1]
+                query_source, query_goal = ord(query_fields[0]) - ord("A"), ord(query_fields[2]) - ord("A")
+                query = record["query"]
+                if (
+                    query.get("source") != query_source or query.get("goal") != query_goal
+                    or query_source < 0 or query_goal < 0
+                    or query_source >= rules.state_count or query_goal >= rules.state_count
+                    or query_fields[1] != ">"
+                ):
+                    raise ValueError("evaluator query does not match serialized context")
                 legal_states = [int(state) for state in record["legal_next_states"]]
-                if not legal_states or len(legal_states) != len(set(legal_states)):
-                    raise ValueError("contextual evaluator legal states are empty or duplicated")
-                if any(state < 0 or state >= 16 for state in legal_states):
-                    raise ValueError("contextual evaluator legal state is outside the alphabet")
+                expected_legal = list(shortest_path_next_states(rules, query_source, query_goal))
+                if not legal_states or sorted(legal_states) != sorted(expected_legal):
+                    raise ValueError("evaluator legal states fail formal query audit")
+                if not verify_path(rules, record["solution_path"], query_goal):
+                    raise ValueError("evaluator solution path is invalid")
                 for state in legal_states:
                     self.legal_masks[index, ord("A") + state] = True
                 expected_forbidden = sorted(
@@ -64,12 +114,19 @@ class ContextualNegativeDataset(Dataset):
                 )
                 if actual_forbidden != expected_forbidden:
                     raise ValueError("contextual evaluator and negative labels disagree")
+                rule_key = json.dumps(rule_data, sort_keys=True)
+                if rule_key not in rule_key_to_id:
+                    rule_key_to_id[rule_key] = len(rule_key_to_id)
+                    steps = ",".join(str(value) for value in rule_data["step_sizes"])
+                    self.rule_descriptors.append(f"steps={steps}")
+                row_rule_ids.append(rule_key_to_id[rule_key])
+            self.rule_ids = np.asarray(row_rule_ids, dtype=np.int64)
         self.context_hashes = set()
         for index, record in enumerate(self.records):
             context = record["context"].encode("ascii")
             if context != self.tokens[index, 1:].astype(np.uint8).tobytes():
                 raise ValueError(f"context/token mismatch at row {index}")
-            digest = __import__("hashlib").sha256(context).hexdigest()
+            digest = hashlib.sha256(context).hexdigest()
             if digest != record.get("context_sha256") or digest in self.context_hashes:
                 raise ValueError(f"context hash mismatch or duplicate at row {index}")
             self.context_hashes.add(digest)
@@ -111,7 +168,11 @@ class ContextualNegativeDataset(Dataset):
         )
         if self.legal_masks is None:
             return base
-        return (*base, torch.from_numpy(np.array(self.legal_masks[index], dtype=np.bool_)))
+        return (
+            *base,
+            torch.from_numpy(np.array(self.legal_masks[index], dtype=np.bool_)),
+            torch.tensor(int(self.rule_ids[index]), dtype=torch.long),
+        )
 
 
 @torch.no_grad()
@@ -119,10 +180,11 @@ def evaluate_contextual(model, dataset, batch_size, device, objective):
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=0)
     total_loss = forbidden_mass = legal_mass = correct = 0.0
     count = 0
+    per_rule = {}
     was_training = model.training
     model.eval()
     try:
-        for tokens, ids, mask, legal in loader:
+        for tokens, ids, mask, legal, rule_ids in loader:
             tokens, ids, mask, legal = tokens.to(device), ids.to(device), mask.to(device), legal.to(device)
             logits = model(tokens)
             stats = compute_procedural_objective(logits, ids, mask, objective)
@@ -135,17 +197,42 @@ def evaluate_contextual(model, dataset, batch_size, device, objective):
             forbidden_mass += float((probabilities * forbidden).sum(-1).sum().cpu())
             legal_mass += float((probabilities * legal).sum(-1).sum().cpu())
             predictions = probabilities.argmax(-1)
-            correct += float(legal.gather(1, predictions[:, None]).sum().cpu())
+            correct_rows = legal.gather(1, predictions[:, None]).squeeze(1).float()
+            correct += float(correct_rows.sum().cpu())
+            row_forbidden = (probabilities * forbidden).sum(-1).detach().cpu().tolist()
+            row_legal = (probabilities * legal).sum(-1).detach().cpu().tolist()
+            row_correct = correct_rows.detach().cpu().tolist()
+            for group_id, neg_mass, pos_mass, is_correct in zip(
+                rule_ids.tolist(), row_forbidden, row_legal, row_correct
+            ):
+                item = per_rule.setdefault(int(group_id), {
+                    "samples": 0, "forbidden_mass_sum": 0.0,
+                    "legal_mass_sum": 0.0, "top1_legal_sum": 0.0,
+                })
+                item["samples"] += 1
+                item["forbidden_mass_sum"] += float(neg_mass)
+                item["legal_mass_sum"] += float(pos_mass)
+                item["top1_legal_sum"] += float(is_correct)
             total_loss += float(stats.loss.cpu()) * tokens.shape[0]
             count += tokens.shape[0]
     finally:
         model.train(was_training)
+    per_rule_report = {}
+    for group_id, item in sorted(per_rule.items()):
+        n = max(1, item["samples"])
+        per_rule_report[dataset.rule_descriptors[group_id]] = {
+            "samples": item["samples"],
+            "mean_forbidden_mass": item["forbidden_mass_sum"] / n,
+            "mean_legal_mass": item["legal_mass_sum"] / n,
+            "top1_legal_accuracy": item["top1_legal_sum"] / n,
+        }
     return {
         "samples": count,
         "negative_set_loss": total_loss / max(1, count),
         "mean_forbidden_mass": forbidden_mass / max(1, count),
         "mean_legal_mass": legal_mass / max(1, count),
         "top1_legal_accuracy": correct / max(1, count),
+        "per_rule": per_rule_report,
     }
 
 
