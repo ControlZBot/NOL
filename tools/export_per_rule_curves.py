@@ -8,6 +8,7 @@ from pathlib import Path
 
 
 SPLIT_KEYS = {
+    "train": "train",
     "validation": "validation",
     "in_distribution": "test_in_distribution",
     "held_out": "test_held_out_rules",

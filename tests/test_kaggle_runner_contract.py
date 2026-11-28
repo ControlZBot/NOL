@@ -60,7 +60,7 @@ def test_long_training_submission_is_detached_and_collect_mode_is_guarded():
 
     assert "          - collect" in workflow_text
     assert "KAGGLE_TIMEOUT=43200" in workflow_text
-    assert 'file_pattern=r"(test_report[.]json|metrics[.]jsonl|data_contract[.]json|best_validation[.]json)$"' in workflow_text
+    assert 'file_pattern=r"(test_report[.]json|metrics[.]jsonl|data_contract[.]json|best_validation[.]json|representation_probe[.]json|per_rule_curves[.](json|csv))$"' in workflow_text
     assert by_name["Wait for Kaggle completion"]["if"] == (
         "env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'collect'"
     )
