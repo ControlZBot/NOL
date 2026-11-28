@@ -45,9 +45,10 @@ def _encode_context(rules, rng, start, goal, split_pairs, demonstrations):
 
 
 def generate_contextual_tasks(*, seed=1337, per_rule=16, train_per_rule=None, demonstrations=DEMONSTRATIONS):
+    raw_demonstrations = demonstrations
     demonstrations = int(demonstrations)
-    if demonstrations < 1:
-        raise ValueError("demonstrations must be positive")
+    if isinstance(raw_demonstrations, bool) or demonstrations != raw_demonstrations or demonstrations < 1:
+        raise ValueError("demonstrations must be a positive integer")
     if per_rule < 1:
         raise ValueError("per_rule must be positive")
     if train_per_rule is None:

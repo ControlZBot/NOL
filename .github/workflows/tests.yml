@@ -48,6 +48,10 @@ jobs:
         run: python -m data.procedural_constraints --output_dir /tmp/nol-procedural-smoke --per_rule 2
       - name: Run procedural negative-only and NAPS CPU smoke
         run: python tools/smoke_procedural_constraints.py --data_dir /tmp/nol-procedural-smoke --steps 2 --device cpu
+      - name: Generate Run 33 contextual inference smoke data
+        run: python tools/generate_contextual_dataset.py --output_dir /tmp/nol-run33-contextual-smoke --per_rule 5 --train_per_rule 5 --demonstrations 4
+      - name: Run Run 33 negative-only CPU smoke
+        run: python tools/train_contextual.py --config configs/run33_contextual_cpu_smoke.yaml --data_dir /tmp/nol-run33-contextual-smoke
       - name: Compile Python modules
         run: python -m compileall -q architecture objectives data training evaluation tools nol tests
       - name: Verify target architecture

@@ -77,6 +77,23 @@ class ContextualNegativeDataset(Dataset):
                 raise ValueError("contextual split mismatch")
             if any(key in record for key in ("rules", "legal_next_states", "solution_path", "query")):
                 raise ValueError("optimizer metadata leaks evaluator-only information")
+            demo_count = record.get("demonstration_count")
+            if isinstance(demo_count, bool) or not isinstance(demo_count, int) or demo_count < 1:
+                raise ValueError("invalid contextual demonstration count")
+            segments = record["context"].split(";")
+            if len(segments) != demo_count + 2 or segments[-1] != "":
+                raise ValueError("context serialization does not match demonstration count")
+            for demo_index, segment in enumerate(segments[:-2]):
+                fields = segment.split(":")
+                if (
+                    len(fields) != 3 or fields[0] != f"D{demo_index}"
+                    or len(fields[1]) != 3 or fields[1][1] != ">"
+                    or len(fields[2]) != 16 or set(fields[2]) - {"0", "1"}
+                ):
+                    raise ValueError("malformed contextual demonstration record")
+            query_fields = segments[-2].split(":")
+            if len(query_fields) != 2 or query_fields[0] != "Q" or len(query_fields[1]) != 3 or query_fields[1][1] != ">":
+                raise ValueError("query must contain only source and goal, with no rule descriptor or answer")
             actual = sorted(int(x) for x in self.ids[index, -1][self.mask[index, -1]])
             if actual != sorted(record["forbidden_byte_ids"]) or len(actual) != len(set(actual)):
                 raise ValueError("contextual negative labels disagree with metadata")
@@ -201,6 +218,8 @@ def train_contextual(config_path, data_dir):
         "seed": seed, "objective": objective,
         "training_examples": len(train), "validation_examples": len(validation),
         "test_examples": len(test), "held_out_rule_examples": len(heldout),
+        "sequence_length": int(train.tokens.shape[1]),
+        "demonstrations_per_context": int(train.records[0]["demonstration_count"]),
         "model": model.architecture_report(),
         "metrics": {
             "validation": evaluate_contextual(model, validation, batch_size, device, objective),

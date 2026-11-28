@@ -61,3 +61,13 @@ The first executable Run #33 path is now present:
 - `configs/run33_contextual_gpu.yaml` is a prepared 6,000-step GPU profile. It is not approved for launch until CI and the CPU smoke profile pass.
 
 The task tests transfer of a hidden transition constraint from demonstrations. It does not establish language learning, broad reasoning, or general intelligence. It is also important that the demo bit masks are themselves explicit constraint observations; the experiment asks whether NOL can compose them into query constraints, not discover the transition system from raw trajectories.
+
+
+### Context-length profiles
+
+The generator now supports 2, 4, or 8 demonstrations per context. The fixed
+serialization lengths (including BOS) are 55, 103, and 199 tokens respectively,
+so each profile fits within the 64-, 128-, and 256-token model windows without
+padding. Demonstrations are sampled only from their own split's disjoint
+source/goal pool. The GPU profiles are separate configurations; comparisons
+must keep seed, rule split, objective, optimizer, and steps matched.

@@ -28,4 +28,4 @@ training:
   max_steps: 3
   eval_every: 1
   grad_clip: 1.0
-  output_dir: runs/run33_contextual_cpu_smoke
+  output_dir: /tmp/nol-run33-contextual-cpu-smoke
