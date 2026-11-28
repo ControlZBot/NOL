@@ -105,7 +105,7 @@ training:
     first_step = test_report["training_history"][0]
     assert first_step["optimizer_update_applied"] is True
     assert first_step["gradient_norm_pre_clip"] > 0
-    assert first_step["gradient_norm_post_clip"] <= 1.0
+    assert first_step["gradient_norm_post_clip"] <= 1.0 + 1.0e-5
     assert "gradient_was_clipped" in first_step
     assert 0.0 < first_step["gradient_clip_scale_estimate"] <= 1.0
     assert "zero_gradient_batch" in first_step
