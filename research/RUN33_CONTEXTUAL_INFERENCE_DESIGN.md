@@ -119,3 +119,10 @@ token presentations so results can be interpreted correctly.
 The GPU profiles also use the Run #32 learning-rate policy: 100-step linear
 warmup followed by cosine decay to 15% of peak LR. The contextual trainer logs
 the learning rate per step and reports the final scheduled value.
+
+
+The evaluator also decomposes forbidden probability mass into out-of-alphabet
+mass (bytes outside A-P) and illegal-in-alphabet mass (A-P states that violate
+the query constraint). Their sum should equal total forbidden mass. This
+prevents an apparently good aggregate from hiding a model that only learns the
+state alphabet while failing to infer the actual rule.

@@ -188,7 +188,7 @@ class ContextualNegativeDataset(Dataset):
 @torch.no_grad()
 def evaluate_contextual(model, dataset, batch_size, device, objective):
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=0)
-    total_loss = forbidden_mass = legal_mass = correct = 0.0
+    total_loss = forbidden_mass = legal_mass = out_of_alphabet_mass = illegal_in_alphabet_mass = correct = 0.0
     count = 0
     per_rule = {}
     was_training = model.training
@@ -204,24 +204,40 @@ def evaluate_contextual(model, dataset, batch_size, device, objective):
                 1, ids[:, -1].long(), mask[:, -1].to(torch.int32)
             )
             forbidden = forbidden_counts > 0
-            forbidden_mass += float((probabilities * forbidden).sum(-1).sum().cpu())
-            legal_mass += float((probabilities * legal).sum(-1).sum().cpu())
+            alphabet = torch.zeros_like(probabilities, dtype=torch.bool)
+            alphabet[:, ord("A"):ord("A") + 16] = True
+            out_of_alphabet = ~alphabet
+            illegal_in_alphabet = alphabet & ~legal
+            row_forbidden = (probabilities * forbidden).sum(-1)
+            row_legal = (probabilities * legal).sum(-1)
+            row_oov = (probabilities * out_of_alphabet).sum(-1)
+            row_illegal = (probabilities * illegal_in_alphabet).sum(-1)
+            forbidden_mass += float(row_forbidden.sum().cpu())
+            legal_mass += float(row_legal.sum().cpu())
+            out_of_alphabet_mass += float(row_oov.sum().cpu())
+            illegal_in_alphabet_mass += float(row_illegal.sum().cpu())
             predictions = probabilities.argmax(-1)
             correct_rows = legal.gather(1, predictions[:, None]).squeeze(1).float()
             correct += float(correct_rows.sum().cpu())
-            row_forbidden = (probabilities * forbidden).sum(-1).detach().cpu().tolist()
-            row_legal = (probabilities * legal).sum(-1).detach().cpu().tolist()
+            row_forbidden_values = row_forbidden.detach().cpu().tolist()
+            row_legal_values = row_legal.detach().cpu().tolist()
+            row_oov_values = row_oov.detach().cpu().tolist()
+            row_illegal_values = row_illegal.detach().cpu().tolist()
             row_correct = correct_rows.detach().cpu().tolist()
-            for group_id, neg_mass, pos_mass, is_correct in zip(
-                rule_ids.tolist(), row_forbidden, row_legal, row_correct
+            for group_id, neg_mass, pos_mass, oov_mass, illegal_mass, is_correct in zip(
+                rule_ids.tolist(), row_forbidden_values, row_legal_values,
+                row_oov_values, row_illegal_values, row_correct
             ):
                 item = per_rule.setdefault(int(group_id), {
                     "samples": 0, "forbidden_mass_sum": 0.0,
-                    "legal_mass_sum": 0.0, "top1_legal_sum": 0.0,
+                    "legal_mass_sum": 0.0, "out_of_alphabet_mass_sum": 0.0,
+                    "illegal_in_alphabet_mass_sum": 0.0, "top1_legal_sum": 0.0,
                 })
                 item["samples"] += 1
                 item["forbidden_mass_sum"] += float(neg_mass)
                 item["legal_mass_sum"] += float(pos_mass)
+                item["out_of_alphabet_mass_sum"] += float(oov_mass)
+                item["illegal_in_alphabet_mass_sum"] += float(illegal_mass)
                 item["top1_legal_sum"] += float(is_correct)
             total_loss += float(stats.loss.cpu()) * tokens.shape[0]
             count += tokens.shape[0]
@@ -234,6 +250,8 @@ def evaluate_contextual(model, dataset, batch_size, device, objective):
             "samples": item["samples"],
             "mean_forbidden_mass": item["forbidden_mass_sum"] / n,
             "mean_legal_mass": item["legal_mass_sum"] / n,
+            "mean_out_of_alphabet_mass": item["out_of_alphabet_mass_sum"] / n,
+            "mean_illegal_in_alphabet_mass": item["illegal_in_alphabet_mass_sum"] / n,
             "top1_legal_accuracy": item["top1_legal_sum"] / n,
         }
     return {
@@ -241,6 +259,8 @@ def evaluate_contextual(model, dataset, batch_size, device, objective):
         "negative_set_loss": total_loss / max(1, count),
         "mean_forbidden_mass": forbidden_mass / max(1, count),
         "mean_legal_mass": legal_mass / max(1, count),
+        "mean_out_of_alphabet_mass": out_of_alphabet_mass / max(1, count),
+        "mean_illegal_in_alphabet_mass": illegal_in_alphabet_mass / max(1, count),
         "top1_legal_accuracy": correct / max(1, count),
         "per_rule": per_rule_report,
     }

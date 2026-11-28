@@ -40,9 +40,20 @@ def test_contextual_negative_only_training_smoke(tmp_path):
     assert report["rule_descriptors_visible_to_optimizer"] is False
     assert report["metrics"]["held_out_rules"]["samples"] == 72
     assert len(report["metrics"]["held_out_rules"]["per_rule"]) == 12
+    heldout_metrics = report["metrics"]["held_out_rules"]
+    assert abs(
+        heldout_metrics["mean_forbidden_mass"]
+        - heldout_metrics["mean_out_of_alphabet_mass"]
+        - heldout_metrics["mean_illegal_in_alphabet_mass"]
+    ) < 1e-5
     assert all(
         item["samples"] == 6
-        for item in report["metrics"]["held_out_rules"]["per_rule"].values()
+        and abs(
+            item["mean_forbidden_mass"]
+            - item["mean_out_of_alphabet_mass"]
+            - item["mean_illegal_in_alphabet_mass"]
+        ) < 1e-5
+        for item in heldout_metrics["per_rule"].values()
     )
     assert report["optimizer_update_count"] + report["zero_gradient_steps"] == 2
     assert report["training_plan"]["nominal_token_presentations"] == 2 * 4 * 103
