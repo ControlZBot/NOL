@@ -151,7 +151,11 @@ def test_run34_procedural_runner_has_queue_and_execution_budget():
         if step["name"] == "Select bounded experiment and prepare Kaggle notebook"
     )
     assert "KAGGLE_TIMEOUT=10800" in mode_step["run"]
-    assert "MAX_POLLS=$((KAGGLE_TIMEOUT / 60 + 60))" in mode_step["run"]
+    wait_step = next(
+        step for step in steps
+        if step["name"] == "Wait for Kaggle completion"
+    )
+    assert "MAX_POLLS=$((KAGGLE_TIMEOUT / 60 + 60))" in wait_step["run"]
     assert workflow["jobs"]["run"]["timeout-minutes"] == 300
     assert "best_validation[.]json" in workflow_text
 
