@@ -90,6 +90,8 @@ training:
     assert (tmp_path / "run" / "checkpoint_best_validation.pt").exists()
     assert (tmp_path / "run" / "best_validation.json").exists()
     assert test_report["training_plan"]["optimizer_update_count"] >= 1
+    assert test_report["training_plan"]["rule_sampling_is_balanced"] is True
+    assert set(test_report["training_plan"]["rule_sample_counts"].values()) == {2}
     assert test_report["training_plan"]["zero_gradient_steps"] >= 0
     assert test_report["training_plan"]["gradient_clipped_steps"] >= 0
     assert set(test_report["metrics"]) == {
@@ -173,6 +175,9 @@ def test_procedural_evaluation_reports_set_mass_not_individual_class_probability
     assert 0.0 <= metrics["top1_expected_calibration_error"] <= 1.0
     assert 0.0 <= metrics["top1_brier_score"] <= 1.0
     assert 0.0 <= metrics["macro_mean_per_rule_top1_legal_rate"] <= 1.0
+    assert list(metrics["forbidden_mass_by_position"]) == [str(dataset.tokens.shape[1] - 1)]
+    assert metrics["constraint_position_indices"] == [dataset.tokens.shape[1] - 1]
+    assert "only the final context position" in metrics["position_diagnostic_note"].lower()
     assert 0.0 <= metrics["minimum_per_rule_top1_legal_rate"] <= 1.0
     assert all(0.0 <= item["absolute_calibration_error"] <= 1.0 for item in metrics["confidence_calibration_bins"])
     assert metrics["explicit_negative_class_count"] > metrics["negative_positions"]

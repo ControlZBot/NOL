@@ -1,0 +1,41 @@
+seed: 1337
+objective:
+  name: negative_set_log_odds
+  mass_budget: 0.01
+model:
+  vocab_size: 257
+  output_vocab_size: 256
+  dim: 768
+  n_layers: 14
+  ffn_mult: 2
+  max_seq_len: 27
+  local_kernels: [3, 9, 27]
+  memory_eps: 1.0e-5
+  dropout: 0.05
+  tie_embeddings: true
+  checkpoint_layers: true
+  use_local_field: true
+  use_prefix_memory: true
+  use_inhibitory_stream: true
+  use_unified_constraint_field: false
+optimizer:
+  lr: 0.00003
+  betas: [0.9, 0.95]
+  eps: 1.0e-8
+  weight_decay: 0.001
+training:
+  batch_size: 4
+  grad_accum: 2
+  warmup_steps: 100
+  lr_schedule: cosine
+  min_lr_ratio: 0.15
+  gradient_log_every: 50
+  max_steps: 6000
+  eval_every: 200
+  full_eval_every: 600
+  save_every: 1500
+  grad_clip: 1.0
+  num_workers: 0
+  amp: false
+  require_cuda: true
+  output_dir: runs/procedural_experiments/architecture_no_unified_constraint_field\n

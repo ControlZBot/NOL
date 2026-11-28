@@ -84,9 +84,12 @@ def test_procedural_fallback_and_cpu_smoke_use_log_odds_objective():
         for cell in notebook["cells"]
         if cell.get("cell_type") == "code"
     )
-    fallback_start = code.index("if RUN_MODE == 'procedural':")
-    fallback_end = code.index("elif RUN_MODE == 'smoke':", fallback_start)
-    assert "name: negative_set_log_odds" in code[fallback_start:fallback_end]
+    assert "PROCEDURAL_CONFIG = 'LOCAL_PROCEDURAL_CONFIG'" in code
+    baseline = yaml.safe_load(
+        (ROOT / "configs" / "procedural_gpu.yaml").read_text(encoding="utf-8")
+    )
+    assert baseline["objective"]["name"] == "negative_set_log_odds"
+    assert "config_root = (PROJECT / 'configs').resolve()" in code
 
     smoke = (ROOT / "tools" / "smoke_procedural_constraints.py").read_text(encoding="utf-8")
     assert "sparse_negative_set_log_odds_loss" in smoke
@@ -152,3 +155,26 @@ def test_run32_procedural_runner_has_a_90_minute_kaggle_budget():
     assert "KAGGLE_TIMEOUT=5400" in mode_step["run"]
     assert workflow["jobs"]["run"]["timeout-minutes"] == 180
     assert "best_validation[.]json" in workflow_text
+
+
+
+def test_procedural_experiment_configs_are_selectable_and_run32_default_is_preserved():
+    workflow = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "kaggle-runner.yml").read_text(encoding="utf-8")
+    )
+    events = workflow.get("on", workflow.get(True))\n    inputs = events["workflow_dispatch"]["inputs"]
+    choices = inputs["procedural_config"]["options"]
+    assert inputs["procedural_config"]["default"] == "configs/procedural_gpu.yaml"
+    assert "configs/procedural_experiments/objective_unlikelihood.yaml" in choices
+    assert "configs/procedural_experiments/architecture_no_prefix_memory.yaml" in choices
+
+    notebook = json.loads((ROOT / "notebooks" / "kaggle_train.ipynb").read_text(encoding="utf-8"))
+    code = "\\n".join(
+        "".join(cell.get("source", []))
+        for cell in notebook["cells"]
+        if cell.get("cell_type") == "code"
+    )
+    assert "PROCEDURAL_CONFIG = 'LOCAL_PROCEDURAL_CONFIG'" in code
+    assert "config_root = (PROJECT / 'configs').resolve()" in code
+    assert "probe_procedural_representations.py" in code
+    assert "export_per_rule_curves.py" in code

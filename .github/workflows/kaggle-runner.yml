@@ -29,6 +29,24 @@ on:
         type: string
         required: false
         default: research/negative-objective-diagnostics
+      procedural_config:
+        description: "Config for a bounded procedural diagnostic; only used when mode=procedural"
+        type: choice
+        required: true
+        default: configs/procedural_gpu.yaml
+        options:
+          - configs/procedural_gpu.yaml
+          - configs/procedural_experiments/objective_negative_set_mass.yaml
+          - configs/procedural_experiments/objective_log_probability_margin.yaml
+          - configs/procedural_experiments/objective_unlikelihood.yaml
+          - configs/procedural_experiments/objective_per_class_hinge.yaml
+          - configs/procedural_experiments/objective_log_odds_temperature_1_5.yaml
+          - configs/procedural_experiments/architecture_no_local_field.yaml
+          - configs/procedural_experiments/architecture_no_prefix_memory.yaml
+          - configs/procedural_experiments/architecture_no_inhibitory_stream.yaml
+          - configs/procedural_experiments/architecture_no_unified_constraint_field.yaml
+          - configs/procedural_experiments/lr_embedding_0_25.yaml
+          - configs/procedural_experiments/lr_inhibitory_0_25.yaml
   push:
     branches:
       - automation/kaggle-profile-runner
@@ -56,6 +74,7 @@ jobs:
     timeout-minutes: 180
     env:
       INPUT_SOURCE_BRANCH: ${{ inputs.source_branch || '' }}
+      INPUT_PROCEDURAL_CONFIG: ${{ inputs.procedural_config || 'configs/procedural_gpu.yaml' }}
       REQUESTED_MODE: ${{ inputs.mode || 'auto' }}
       RESEARCH_DATASET_ID: ${{ inputs.research_dataset_id || '' }}
       CONFIRM_FULL_TRAINING: ${{ inputs.confirm_full_training || 'false' }}
@@ -237,6 +256,7 @@ jobs:
           notebook_mode = "target" if mode == "train" else mode
           found_mode = False
           found_source_sha = False
+          found_procedural_config = False
           for cell in notebook["cells"]:
               if cell.get("cell_type") != "code":
                   continue
@@ -249,6 +269,13 @@ jobs:
                       1,
                   )
                   found_source_sha = True
+              if "PROCEDURAL_CONFIG = 'LOCAL_PROCEDURAL_CONFIG'" in joined:
+                  joined = joined.replace(
+                      "PROCEDURAL_CONFIG = 'LOCAL_PROCEDURAL_CONFIG'",
+                      f"PROCEDURAL_CONFIG = '{os.environ['INPUT_PROCEDURAL_CONFIG']}'",
+                      1,
+                  )
+                  found_procedural_config = True
               if "RUN_MODE = 'profile'" in joined:
                   joined = joined.replace("RUN_MODE = 'profile'", f"RUN_MODE = '{notebook_mode}'", 1)
                   found_mode = True
@@ -257,6 +284,8 @@ jobs:
               raise RuntimeError("Could not locate RUN_MODE selector in Kaggle notebook.")
           if not found_source_sha:
               raise RuntimeError("Could not locate expected source SHA placeholder in Kaggle notebook.")
+          if not found_procedural_config:
+              raise RuntimeError("Could not locate procedural config placeholder in Kaggle notebook.")
           with open(path, "w", encoding="utf-8") as f:
               json.dump(notebook, f, indent=1)
           username = os.environ["KAGGLE_USERNAME"].lower()
@@ -343,7 +372,7 @@ jobs:
           downloaded = api.kernels_output(
               kernel_id,
               path="kaggle-output",
-              file_pattern=r"(test_report[.]json|metrics[.]jsonl|data_contract[.]json|best_validation[.]json)$",
+              file_pattern=r"(test_report[.]json|metrics[.]jsonl|data_contract[.]json|best_validation[.]json|representation_probe[.]json|per_rule_curves[.](json|csv))$",
               quiet=False,
           )
           print("Selected Kaggle evaluation output:", downloaded)

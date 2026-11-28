@@ -15,10 +15,7 @@ from torch.utils.data import Dataset, DataLoader
 from architecture.model import ModelConfig, NOLFieldNetwork
 from data.procedural_constraints import TransitionRules, verify_negative_labels, shortest_path_next_states
 from data.audit import sha256_file
-from objectives.set_mass import (
-    sparse_negative_set_log_odds_loss,
-    sparse_negative_set_mass_loss,
-)
+from objectives.procedural import compute_procedural_objective
 from training.amp import make_grad_scaler
 from training.checkpoint import save_checkpoint, load_checkpoint
 from training.sampler import StatefulRandomSampler, create_iterator_preserving_rng
@@ -46,6 +43,9 @@ class ProceduralNegativeDataset(Dataset):
             raise ValueError(f"invalid procedural token/label array ranks in {split}")
         if self.mask.shape != self.ids.shape:
             raise ValueError(f"negative mask does not align with sparse labels in {split}")
+        self.constrained_position_indices = tuple(
+            int(value) for value in np.flatnonzero(self.mask.any(axis=(0, 2)))
+        )
         if self.ids.shape[:2] != self.tokens.shape:
             raise ValueError(f"sparse labels do not align with token inputs in {split}")
         if self.tokens.dtype != np.uint16 or self.ids.dtype != np.uint16 or self.mask.dtype != np.bool_:
@@ -66,6 +66,7 @@ class ProceduralNegativeDataset(Dataset):
         self.rule_signatures = set()
         self.rule_signature_by_sample = []
         self.rule_descriptor_by_sample = []
+        self.rule_step_values_by_sample = []
         self.context_hashes = set()
         if len(records) != len(self.tokens):
             raise ValueError(f"procedural metadata row count mismatch in {split}")
@@ -159,6 +160,7 @@ class ProceduralNegativeDataset(Dataset):
             self.rule_descriptor_by_sample.append(
                 f"N={rules.state_count};steps={step_label};even_source_step={even_label}"
             )
+            self.rule_step_values_by_sample.append(tuple(rules.step_sizes))
             self.legal_class_ids.append(legal_class_ids)
             self.state_alphabet_ids.append(tuple(
                 ord("A") + state for state in range(rules.state_count)
@@ -198,22 +200,33 @@ def _nonfinite_gradient_parameters(model):
     ]
 
 
-def _procedural_loss_function(objective_name: str):
-    if objective_name == "negative_set_mass":
-        return sparse_negative_set_mass_loss
-    if objective_name == "negative_set_log_odds":
-        return sparse_negative_set_log_odds_loss
-    raise ValueError(f"unsupported procedural negative-only objective: {objective_name}")
+def _procedural_loss_function(objective):
+    """Build a supported strict-negative loss adapter; strings remain compatible."""
+    objective_config = (
+        {"name": objective} if isinstance(objective, str) else dict(objective)
+    )
+
+    def compute(logits, negative_class_ids, negative_id_mask, *, mass_budget=0.01):
+        config = dict(objective_config)
+        config.setdefault("mass_budget", mass_budget)
+        return compute_procedural_objective(
+            logits, negative_class_ids, negative_id_mask, config
+        )
+
+    return compute
 
 
 def evaluate_procedural(
     model, dataset, batch_size: int, device, max_batches=None,
     mass_budget: float = 0.01, objective_name: str = "negative_set_mass",
+    objective_config: dict | None = None,
 ):
-    """Evaluate constraint satisfaction and output collapse at the constrained final position."""
+    """Evaluate constraint satisfaction and output collapse at supervised positions."""
     if dataset is None:
         return {"status": "unavailable"}
-    loss_function = _procedural_loss_function(objective_name)
+    loss_function = _procedural_loss_function(
+        objective_config if objective_config is not None else objective_name
+    )
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=0)
     mass_sum = 0.0
     max_mass = 0.0
@@ -235,6 +248,7 @@ def evaluate_procedural(
     top1_correctness_values = []
     entropy_values = []
     calibration_abs_error_sum = 0.0
+    position_mass_sums = {}
     per_rule = {}
     batches = 0
     sample_offset = 0
@@ -252,6 +266,13 @@ def evaluate_procedural(
             if bool(mask.any()):
                 class_mask[rows[mask], cols[mask], ids[mask]] = True
             selected_mass = (probabilities * class_mask).sum(dim=-1)
+            for position_index in range(mask.shape[1]):
+                at_position = valid_positions[:, position_index]
+                if bool(at_position.any()):
+                    values = selected_mass[:, position_index][at_position].detach().cpu().tolist()
+                    bucket = position_mass_sums.setdefault(position_index, {"sum": 0.0, "count": 0})
+                    bucket["sum"] += float(sum(values))
+                    bucket["count"] += len(values)
             valid_mass = selected_mass[valid_positions]
             if valid_mass.numel():
                 mass_sum += float(valid_mass.sum())
@@ -443,6 +464,19 @@ def evaluate_procedural(
         "legal_mass_quantiles": quantiles(legal_mass_values),
         "top1_confidence_quantiles": quantiles(top1_confidence_values),
         "output_entropy_quantiles_nats": quantiles(entropy_values),
+        "forbidden_mass_by_position": {
+            str(position): {
+                "mean_forbidden_set_mass": values["sum"] / max(1, values["count"]),
+                "sample_count": values["count"],
+                "offset_from_final_position": position - (dataset.tokens.shape[1] - 1),
+            }
+            for position, values in sorted(position_mass_sums.items())
+        },
+        "constraint_position_indices": sorted(position_mass_sums),
+        "position_diagnostic_note": (
+            "This dataset constrains only the final context position; other positions "
+            "have no labels and are intentionally not scored."
+        ),
     }
 
 def _scheduled_learning_rate(
@@ -476,6 +510,47 @@ def _scheduled_learning_rate(
     cosine = 0.5 * (1.0 + math.cos(math.pi * progress))
     return float(peak_lr) * (
         min_lr_ratio + (1.0 - min_lr_ratio) * cosine
+    )
+
+
+
+def _build_procedural_optimizer(model, optimizer_config):
+    """Create stable AdamW groups with optional embedding/inhibitory LR multipliers."""
+    base_lr = float(optimizer_config["lr"])
+    multipliers = {
+        "core": 1.0,
+        "embedding": float(optimizer_config.get("embedding_lr_multiplier", 1.0)),
+        "inhibitory_stream": float(optimizer_config.get("inhibitory_lr_multiplier", 1.0)),
+    }
+    for name, value in multipliers.items():
+        if not math.isfinite(value) or value <= 0.0:
+            raise ValueError(f"{name} learning-rate multiplier must be finite and positive")
+
+    grouped = {name: [] for name in multipliers}
+    for parameter_name, parameter in model.named_parameters():
+        if parameter_name.startswith("token_embedding."):
+            group_name = "embedding"
+        elif ".inhibitory." in parameter_name:
+            group_name = "inhibitory_stream"
+        else:
+            group_name = "core"
+        grouped[group_name].append(parameter)
+
+    parameter_groups = [
+        {
+            "params": parameters,
+            "group_name": name,
+            "lr_multiplier": multipliers[name],
+            "lr": base_lr * multipliers[name],
+        }
+        for name, parameters in grouped.items() if parameters
+    ]
+    return torch.optim.AdamW(
+        parameter_groups,
+        lr=base_lr,
+        betas=tuple(optimizer_config.get("betas", [0.9, 0.95])),
+        eps=float(optimizer_config.get("eps", 1e-8)),
+        weight_decay=float(optimizer_config.get("weight_decay", 0.0)),
     )
 
 
@@ -528,6 +603,18 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 raise ValueError(
                     f"Run #32 {split} rules do not cover every primitive step value 1..15"
                 )
+    rule_sample_counts_by_descriptor = {}
+    for signature in sorted(train_data.rule_signatures):
+        sample_index = train_data.rule_signature_by_sample.index(signature)
+        descriptor = train_data.rule_descriptor_by_sample[sample_index]
+        rule_sample_counts_by_descriptor[descriptor] = sum(
+            1 for value in train_data.rule_signature_by_sample if value == signature
+        )
+    if len(set(rule_sample_counts_by_descriptor.values())) != 1:
+        raise ValueError(
+            "Run #32 training examples must be balanced across rule signatures; "
+            "equal per-rule sampling would otherwise not be guaranteed"
+        )
     for split in ("validation", "test"):
         if datasets[split].rule_signatures != train_data.rule_signatures:
             raise ValueError(f"{split} must reuse training rule signatures for in-distribution evaluation")
@@ -578,18 +665,13 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     if not math.isfinite(learning_rate) or learning_rate <= 0:
         raise ValueError("optimizer learning rate must be finite and positive")
     loader = DataLoader(train_data, batch_size=batch_size, sampler=sampler, num_workers=0)
-    optimizer = torch.optim.AdamW(
-        model.parameters(),
-        lr=float(optimizer_config["lr"]),
-        betas=tuple(optimizer_config.get("betas", [0.9, 0.95])),
-        eps=float(optimizer_config.get("eps", 1e-8)),
-        weight_decay=float(optimizer_config.get("weight_decay", 0.0)),
-    )
+    optimizer = _build_procedural_optimizer(model, optimizer_config)
     amp = device.type == "cuda" and bool(training.get("amp", True))
     scaler = make_grad_scaler(amp)
-    objective = config.get("objective", {})
-    objective_name = str(objective.get("name", "negative_set_mass"))
-    loss_function = _procedural_loss_function(objective_name)
+    objective = dict(config.get("objective", {}))
+    objective_name = str(objective.get("name", "negative_set_log_odds"))
+    objective.setdefault("name", objective_name)
+    loss_function = _procedural_loss_function(objective)
     mass_budget = float(objective.get("mass_budget", 0.01))
     if not math.isfinite(mass_budget) or not 0.0 < mass_budget < 1.0:
         raise ValueError("mass_budget must be finite and between 0 and 1")
@@ -651,10 +733,10 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     if eval_every < 0 or full_eval_every < 0:
         raise ValueError("evaluation intervals must be non-negative")
     starting_metrics = {
-        "train": evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
-        "validation": evaluate_procedural(model, validation, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
-        "test_in_distribution": evaluate_procedural(model, test, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
-        "test_held_out_rules": evaluate_procedural(model, held_out_test, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
+        "train": evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget, objective_config=objective),
+        "validation": evaluate_procedural(model, validation, batch_size, device, mass_budget=mass_budget, objective_config=objective),
+        "test_in_distribution": evaluate_procedural(model, test, batch_size, device, mass_budget=mass_budget, objective_config=objective),
+        "test_held_out_rules": evaluate_procedural(model, held_out_test, batch_size, device, mass_budget=mass_budget, objective_config=objective),
     }
     best_validation_checkpoint_path = output_dir / "checkpoint_best_validation.pt"
     best_validation_record_path = output_dir / "best_validation.json"
@@ -703,7 +785,11 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 min_lr_ratio=min_lr_ratio,
             )
             for group in optimizer.param_groups:
-                group["lr"] = lr
+                group["lr"] = lr * float(group.get("lr_multiplier", 1.0))
+            parameter_group_learning_rates = {
+                str(group.get("group_name", f"group_{index}")): float(group["lr"])
+                for index, group in enumerate(optimizer.param_groups)
+            }
             optimizer.zero_grad(set_to_none=True)
             losses = []
             forbidden_masses = []
@@ -859,6 +945,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
             row = {
                 "step": step,
                 "learning_rate": lr,
+                "parameter_group_learning_rates": parameter_group_learning_rates,
                 "loss": mean_loss_value,
                 "gradient_norm": grad_norm_value,
                 "gradient_norm_pre_clip": grad_norm_value,
@@ -879,7 +966,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
             if eval_every > 0 and (step + 1) % eval_every == 0:
                 validation_metrics = evaluate_procedural(
                     model, validation, batch_size, device,
-                    mass_budget=mass_budget, objective_name=objective_name,
+                    mass_budget=mass_budget, objective_config=objective,
                 )
                 row["validation"] = validation_metrics
                 validation_loss = float(validation_metrics["mean_negative_set_loss"])
@@ -906,15 +993,15 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
             if full_eval_every > 0 and (step + 1) % full_eval_every == 0:
                 row["train"] = evaluate_procedural(
                     model, train_data, batch_size, device,
-                    mass_budget=mass_budget, objective_name=objective_name,
+                    mass_budget=mass_budget, objective_config=objective,
                 )
                 row["test_in_distribution"] = evaluate_procedural(
                     model, test, batch_size, device,
-                    mass_budget=mass_budget, objective_name=objective_name,
+                    mass_budget=mass_budget, objective_config=objective,
                 )
                 row["test_held_out_rules"] = evaluate_procedural(
                     model, held_out_test, batch_size, device,
-                    mass_budget=mass_budget, objective_name=objective_name,
+                    mass_budget=mass_budget, objective_config=objective,
                 )
             log.write(json.dumps(row, sort_keys=True) + "\n")
             log.flush()
@@ -929,10 +1016,10 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         max_steps - 1, config, seed, generator, sampler, data_contract,
     )
     final_metrics = {
-        "train": evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
-        "validation": evaluate_procedural(model, validation, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
-        "test_in_distribution": evaluate_procedural(model, test, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
-        "test_held_out_rules": evaluate_procedural(model, held_out_test, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
+        "train": evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget, objective_config=objective),
+        "validation": evaluate_procedural(model, validation, batch_size, device, mass_budget=mass_budget, objective_config=objective),
+        "test_in_distribution": evaluate_procedural(model, test, batch_size, device, mass_budget=mass_budget, objective_config=objective),
+        "test_held_out_rules": evaluate_procedural(model, held_out_test, batch_size, device, mass_budget=mass_budget, objective_config=objective),
     }
     history = [
         json.loads(line) for line in metrics_path.read_text(encoding="utf-8").splitlines()
@@ -957,6 +1044,8 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         "unique_training_examples": len(train_data),
         "training_rule_signatures": len(train_data.rule_signatures),
         "held_out_rule_signatures": len(held_out_test.rule_signatures),
+        "rule_sample_counts": dict(sorted(rule_sample_counts_by_descriptor.items())),
+        "rule_sampling_is_balanced": True,
         "validation_examples": len(validation),
         "in_distribution_test_examples": len(test),
         "held_out_test_examples": len(held_out_test),
@@ -984,7 +1073,16 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         "mean_gradient_clip_scale_estimate": float(np.mean(clip_scale_values)) if clip_scale_values else None,
     }
     test_report = {
-        "objective": {"name": objective_name, "mass_budget": mass_budget},
+        "objective": {**objective, "name": objective_name, "mass_budget": mass_budget},
+        "position_supervision": {
+            "constrained_positions": sorted(train_data.constrained_position_indices),
+            "sequence_length": int(train_data.tokens.shape[1]),
+            "interpretation": (
+                "Only the final context position is supervised in the Run #32 procedural "
+                "task. A multi-position error curve requires verified labels at multiple "
+                "positions; unlabeled positions are not scored."
+            ),
+        },
         "training_plan": training_plan,
         "evaluation_only": True,
         "used_for_checkpoint_selection": False,
