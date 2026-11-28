@@ -162,7 +162,8 @@ def test_procedural_experiment_configs_are_selectable_and_run32_default_is_prese
     workflow = yaml.safe_load(
         (ROOT / ".github" / "workflows" / "kaggle-runner.yml").read_text(encoding="utf-8")
     )
-    events = workflow.get("on", workflow.get(True))\n    inputs = events["workflow_dispatch"]["inputs"]
+    events = workflow.get("on", workflow.get(True))
+    inputs = events["workflow_dispatch"]["inputs"]
     choices = inputs["procedural_config"]["options"]
     assert inputs["procedural_config"]["default"] == "configs/procedural_gpu.yaml"
     assert "configs/procedural_experiments/objective_unlikelihood.yaml" in choices

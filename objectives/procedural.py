@@ -10,11 +10,7 @@ from dataclasses import dataclass
 import math
 
 import torch
-
-from objectives.negative import (
-    masked_log_probability_margin_loss,
-    masked_unlikelihood_loss,
-)
+import torch.nn.functional as F
 from objectives.per_class_hinge import per_class_negative_hinge_loss
 from objectives.set_mass import (
     sparse_negative_set_log_odds_loss,
@@ -86,33 +82,26 @@ def compute_procedural_objective(
         )
         loss = inner.loss
     elif name in {"log_probability_margin", "unlikelihood"}:
-        # The reference losses accept one negative ID per row. Expand only
-        # explicitly marked IDs; no unmarked class becomes a training target.
-        ids = negative_class_ids.to(device=logits.device, dtype=torch.long)
-        selected = negative_id_mask.to(device=logits.device, dtype=torch.bool)
-        if bool(selected.any()):
-            batch, time, _ = ids.shape
-            rows = torch.arange(batch, device=logits.device)[:, None, None].expand_as(ids)
-            cols = torch.arange(time, device=logits.device)[None, :, None].expand_as(ids)
-            selected_logits = scaled_logits[rows[selected], cols[selected], :]
-            selected_ids = ids[selected]
-            selected_mask = torch.ones_like(selected_ids, dtype=torch.bool)
+        # Reduce marked negative classes within each constrained position first,
+        # then average positions. This prevents examples with larger forbidden
+        # sets from receiving extra weight. Unmarked classes are never targets.
+        dense = _dense_negative_mask(logits, negative_class_ids, negative_id_mask)
+        counts = dense.sum(dim=-1)
+        valid = counts > 0
+        log_probs = F.log_softmax(scaled_logits, dim=-1)
+        if name == "log_probability_margin":
+            margin = float(objective.get("margin", 0.5 / 256.0))
+            if not math.isfinite(margin) or not 0.0 < margin < 1.0:
+                raise ValueError("margin must be finite and between 0 and 1")
+            per_class = F.relu(log_probs - math.log(margin))
         else:
-            selected_logits = scaled_logits.new_empty((0, scaled_logits.shape[-1]))
-            selected_ids = torch.empty((0,), dtype=torch.long, device=logits.device)
-            selected_mask = torch.empty((0,), dtype=torch.bool, device=logits.device)
-        if not bool(selected.any()):
-            loss = logits.sum() * 0.0
-        elif name == "log_probability_margin":
-            loss, _ = masked_log_probability_margin_loss(
-                selected_logits, selected_ids, selected_mask,
-                margin=float(objective.get("margin", 0.5 / 256.0)),
-            )
-        else:
-            loss, _ = masked_unlikelihood_loss(
-                selected_logits, selected_ids, selected_mask,
-                eps=float(objective.get("eps", 1.0e-7)),
-            )
+            eps = float(objective.get("eps", 1.0e-7))
+            if not math.isfinite(eps) or not 0.0 < eps < 1.0:
+                raise ValueError("eps must be finite and between 0 and 1")
+            probabilities = log_probs.exp().clamp(max=1.0 - eps)
+            per_class = -torch.log1p(-probabilities)
+        per_position = (per_class * dense).sum(dim=-1) / counts.clamp_min(1)
+        loss = per_position[valid].mean() if bool(valid.any()) else logits.sum() * 0.0
     elif name == "per_class_negative_hinge":
         dense = _dense_negative_mask(logits, negative_class_ids, negative_id_mask)
         inner = per_class_negative_hinge_loss(
