@@ -60,7 +60,7 @@ def test_long_training_submission_is_detached_and_collect_mode_is_guarded():
 
     assert "          - collect" in workflow_text
     assert "KAGGLE_TIMEOUT=43200" in workflow_text
-    assert 'file_pattern=r"(test_report[.]json|metrics[.]jsonl|data_contract[.]json)$"' in workflow_text
+    assert 'file_pattern=r"(test_report[.]json|metrics[.]jsonl|data_contract[.]json|best_validation[.]json)$"' in workflow_text
     assert by_name["Wait for Kaggle completion"]["if"] == (
         "env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'collect'"
     )
@@ -135,3 +135,17 @@ def test_procedural_gpu_config_uses_conservative_lr_and_matching_fallback():
     fallback = code[fallback_start:fallback_end]
     assert "lr: 0.00003" in fallback
     assert "warmup_steps: 100" in fallback
+
+
+
+def test_run32_procedural_runner_has_a_90_minute_kaggle_budget():
+    workflow_text = (ROOT / ".github" / "workflows" / "kaggle-runner.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(workflow_text)
+    steps = workflow["jobs"]["run"]["steps"]
+    mode_step = next(
+        step for step in steps
+        if step["name"] == "Select bounded experiment and prepare Kaggle notebook"
+    )
+    assert "KAGGLE_TIMEOUT=5400" in mode_step["run"]
+    assert workflow["jobs"]["run"]["timeout-minutes"] == 180
+    assert "best_validation[.]json" in workflow_text

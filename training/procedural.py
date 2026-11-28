@@ -65,6 +65,7 @@ class ProceduralNegativeDataset(Dataset):
         self.state_alphabet_ids = []
         self.rule_signatures = set()
         self.rule_signature_by_sample = []
+        self.rule_descriptor_by_sample = []
         self.context_hashes = set()
         if len(records) != len(self.tokens):
             raise ValueError(f"procedural metadata row count mismatch in {split}")
@@ -150,6 +151,14 @@ class ProceduralNegativeDataset(Dataset):
                 raise ValueError(f"procedural rule hash mismatch in {split} row {index}")
             self.rule_signatures.add(expected_hash)
             self.rule_signature_by_sample.append(expected_hash)
+            step_label = ",".join(f"{value:02d}" for value in rules.step_sizes)
+            even_label = (
+                rules.require_even_source_for_step
+                if rules.require_even_source_for_step is not None else "none"
+            )
+            self.rule_descriptor_by_sample.append(
+                f"N={rules.state_count};steps={step_label};even_source_step={even_label}"
+            )
             self.legal_class_ids.append(legal_class_ids)
             self.state_alphabet_ids.append(tuple(
                 ord("A") + state for state in range(rules.state_count)
@@ -223,6 +232,7 @@ def evaluate_procedural(
     forbidden_mass_values = []
     legal_mass_values = []
     top1_confidence_values = []
+    top1_correctness_values = []
     entropy_values = []
     calibration_abs_error_sum = 0.0
     per_rule = {}
@@ -299,6 +309,7 @@ def evaluate_procedural(
                 ):
                     signature = dataset.rule_signature_by_sample[sample_offset + local_index]
                     bucket = per_rule.setdefault(signature, {
+                        "rule_descriptor": dataset.rule_descriptor_by_sample[sample_offset + local_index],
                         "samples": 0, "top1_legal_count": 0,
                         "forbidden_mass_sum": 0.0, "legal_mass_sum": 0.0,
                         "out_of_alphabet_mass_sum": 0.0,
@@ -311,6 +322,7 @@ def evaluate_procedural(
                     bucket["out_of_alphabet_mass_sum"] += float(oov_value)
                     bucket["top1_class_counts"][int(predicted)] += 1
                 top1_confidence_values.extend(top1_confidence.detach().cpu().tolist())
+                top1_correctness_values.extend(top1_is_legal.float().detach().cpu().tolist())
                 legal_class_count_sum += float(legal_mask.sum(dim=-1).float().sum())
                 final_entropy = -(
                     final_probabilities * final_probabilities.clamp_min(1e-12).log()
@@ -333,6 +345,7 @@ def evaluate_procedural(
         count = values["samples"] or 1
         class_counts = values["top1_class_counts"]
         per_rule_report[signature] = {
+            "rule_descriptor": values["rule_descriptor"],
             "samples": values["samples"],
             "top1_legal_rate": values["top1_legal_count"] / count,
             "mean_forbidden_set_mass": values["forbidden_mass_sum"] / count,
@@ -341,6 +354,59 @@ def evaluate_procedural(
             "unique_top1_classes": int(sum(value > 0 for value in class_counts)),
             "max_top1_class_fraction": max(class_counts) / count,
         }
+    confidence_array = np.asarray(top1_confidence_values, dtype=np.float64)
+    correctness_array = np.asarray(top1_correctness_values, dtype=np.float64)
+    calibration_bins = []
+    expected_calibration_error = 0.0
+    if confidence_array.size:
+        for bin_index in range(10):
+            lower = bin_index / 10.0
+            upper = (bin_index + 1) / 10.0
+            in_bin = (
+                (confidence_array >= lower)
+                & (
+                    (confidence_array < upper)
+                    if bin_index < 9
+                    else (confidence_array <= upper)
+                )
+            )
+            count = int(in_bin.sum())
+            if not count:
+                continue
+            mean_confidence = float(confidence_array[in_bin].mean())
+            accuracy = float(correctness_array[in_bin].mean())
+            calibration_error = abs(mean_confidence - accuracy)
+            expected_calibration_error += (
+                count / confidence_array.size
+            ) * calibration_error
+            calibration_bins.append({
+                "lower": lower,
+                "upper": upper,
+                "count": count,
+                "mean_confidence": mean_confidence,
+                "accuracy": accuracy,
+                "absolute_calibration_error": calibration_error,
+            })
+
+    per_rule_accuracies = [
+        float(values["top1_legal_rate"]) for values in per_rule_report.values()
+    ]
+    macro_rule_accuracy = (
+        float(np.mean(per_rule_accuracies))
+        if per_rule_accuracies else float("nan")
+    )
+    minimum_rule_accuracy = (
+        float(np.min(per_rule_accuracies))
+        if per_rule_accuracies else float("nan")
+    )
+    std_rule_accuracy = (
+        float(np.std(per_rule_accuracies))
+        if per_rule_accuracies else float("nan")
+    )
+    mean_absolute_confidence_error = (
+        calibration_abs_error_sum / denominator
+        if position_count else float("nan")
+    )
     return {
         "mean_negative_set_loss": loss_sum / denominator if position_count else float("nan"),
         "mean_forbidden_set_mass": mass_sum / denominator if position_count else float("nan"),
@@ -363,7 +429,15 @@ def evaluate_procedural(
         ),
         "sample_count": position_count,
         "top1_legal_count": int(top1_legal_sum),
-        "top1_confidence_accuracy_gap": calibration_abs_error_sum / denominator if position_count else float("nan"),
+        # Legacy field retained for compatibility; this is not ECE.
+        "top1_confidence_accuracy_gap": mean_absolute_confidence_error,
+        "mean_absolute_confidence_correctness_error": mean_absolute_confidence_error,
+        "top1_expected_calibration_error": expected_calibration_error if position_count else float("nan"),
+        "top1_brier_score": float(np.mean((confidence_array - correctness_array) ** 2)) if position_count else float("nan"),
+        "confidence_calibration_bins": calibration_bins,
+        "macro_mean_per_rule_top1_legal_rate": macro_rule_accuracy,
+        "minimum_per_rule_top1_legal_rate": minimum_rule_accuracy,
+        "std_per_rule_top1_legal_rate": std_rule_accuracy,
         "per_rule": per_rule_report,
         "forbidden_mass_quantiles": quantiles(forbidden_mass_values),
         "legal_mass_quantiles": quantiles(legal_mass_values),
@@ -410,6 +484,10 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     data_root = Path(data_dir)
     manifest_path = data_root / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("version") != "procedural-goal-constraints-v3-rule-generalization":
+        raise ValueError("Run #32 requires the v3 balanced rule-generalization dataset; regenerate the procedural data")
+    if manifest.get("experiment_profile") != "run32_balanced_rule_composition_v1":
+        raise ValueError("procedural dataset does not identify the Run #32 experiment profile")
     if manifest.get("input_vocab_size") != 257 or manifest.get("output_vocab_size") != 256:
         raise ValueError("procedural manifest vocabulary must be 257 input / 256 output")
     model_config = ModelConfig(**config["model"])
@@ -432,6 +510,8 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
             raise ValueError(f"{split} must reuse training rule signatures for in-distribution evaluation")
     if train_data.rule_signatures & held_out_test.rule_signatures:
         raise ValueError("held_out_test must contain only unseen rule signatures")
+    if len(train_data.rule_signatures) != 24 or len(held_out_test.rule_signatures) != 12:
+        raise ValueError("Run #32 requires exactly 24 seen and 12 held-out rule signatures")
     split_names = tuple(datasets)
     for left_index, left in enumerate(split_names):
         for right in split_names[left_index + 1:]:
@@ -550,6 +630,32 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         "test_in_distribution": evaluate_procedural(model, test, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
         "test_held_out_rules": evaluate_procedural(model, held_out_test, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
     }
+    best_validation_checkpoint_path = output_dir / "checkpoint_best_validation.pt"
+    best_validation_record_path = output_dir / "best_validation.json"
+    best_validation_record = None
+    if resume and best_validation_record_path.exists() and best_validation_checkpoint_path.exists():
+        candidate = json.loads(best_validation_record_path.read_text(encoding="utf-8"))
+        if int(candidate.get("step", -1)) < start_step:
+            best_validation_record = candidate
+    if best_validation_record is None:
+        best_validation_record = {
+            "selection_metric": "validation.mean_negative_set_loss",
+            "step": start_step - 1,
+            "validation_loss": float(
+                starting_metrics["validation"]["mean_negative_set_loss"]
+            ),
+            "source": "initial_or_resume_state",
+        }
+        temporary_best_path = best_validation_checkpoint_path.with_suffix(".pt.tmp")
+        torch.save(
+            {name: tensor.detach().cpu() for name, tensor in model.state_dict().items()},
+            temporary_best_path,
+        )
+        temporary_best_path.replace(best_validation_checkpoint_path)
+        best_validation_record_path.write_text(
+            json.dumps(best_validation_record, indent=2), encoding="utf-8"
+        )
+    best_validation_loss = float(best_validation_record["validation_loss"])
     iterator = create_iterator_preserving_rng(loader)
     consecutive_amp_overflows = 0
     with metrics_path.open("a", encoding="utf-8") as log:
@@ -690,6 +796,12 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 model.parameters(), grad_clip
             )
             grad_norm_value = float(grad_norm)
+            gradient_was_clipped = grad_norm_value > grad_clip
+            gradient_clip_scale_estimate = (
+                min(1.0, grad_clip / grad_norm_value)
+                if grad_norm_value > 0.0 else 1.0
+            )
+            zero_gradient_batch = grad_norm_value <= 0.0
             if not math.isfinite(grad_norm_value):
                 optimizer.zero_grad(set_to_none=True)
                 raise FloatingPointError(
@@ -721,6 +833,9 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 "gradient_norm": grad_norm_value,
                 "gradient_norm_pre_clip": grad_norm_value,
                 "gradient_norm_post_clip": min(grad_norm_value, grad_clip),
+                "gradient_was_clipped": gradient_was_clipped,
+                "gradient_clip_scale_estimate": gradient_clip_scale_estimate,
+                "zero_gradient_batch": zero_gradient_batch,
                 "gradient_group_norms": group_gradient_norms,
                 "mean_forbidden_mass": mean_forbidden_value,
                 "max_forbidden_mass": max_forbidden_value,
@@ -733,7 +848,29 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
             }
             if eval_every > 0 and (step + 1) % eval_every == 0:
                 row["train"] = evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget, objective_name=objective_name)
-                row["validation"] = evaluate_procedural(model, validation, batch_size, device, mass_budget=mass_budget, objective_name=objective_name)
+                validation_metrics = evaluate_procedural(
+                    model, validation, batch_size, device,
+                    mass_budget=mass_budget, objective_name=objective_name,
+                )
+                row["validation"] = validation_metrics
+                validation_loss = float(validation_metrics["mean_negative_set_loss"])
+                if validation_loss < best_validation_loss:
+                    best_validation_loss = validation_loss
+                    best_validation_record = {
+                        "selection_metric": "validation.mean_negative_set_loss",
+                        "step": step,
+                        "validation_loss": validation_loss,
+                        "source": "validation_only",
+                    }
+                    temporary_best_path = best_validation_checkpoint_path.with_suffix(".pt.tmp")
+                    torch.save(
+                        {name: tensor.detach().cpu() for name, tensor in model.state_dict().items()},
+                        temporary_best_path,
+                    )
+                    temporary_best_path.replace(best_validation_checkpoint_path)
+                    best_validation_record_path.write_text(
+                        json.dumps(best_validation_record, indent=2), encoding="utf-8"
+                    )
                 # Both test splits are evaluation-only: never used for gradients,
                 # optimizer control, or checkpoint selection.
                 row["test_in_distribution"] = evaluate_procedural(
@@ -767,9 +904,27 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         if line.strip()
     ]
     effective_batch_size = batch_size * accumulation
+    zero_gradient_steps = sum(
+        bool(row.get("zero_gradient_batch", False)) for row in history
+    )
+    clipped_steps = sum(
+        bool(row.get("gradient_was_clipped", False)) for row in history
+    )
+    optimizer_update_count = sum(
+        bool(row.get("optimizer_update_applied", False)) for row in history
+    )
+    clip_scale_values = [
+        float(row["gradient_clip_scale_estimate"])
+        for row in history if "gradient_clip_scale_estimate" in row
+    ]
     training_plan = {
         "optimizer_steps": max_steps,
         "unique_training_examples": len(train_data),
+        "training_rule_signatures": len(train_data.rule_signatures),
+        "held_out_rule_signatures": len(held_out_test.rule_signatures),
+        "validation_examples": len(validation),
+        "in_distribution_test_examples": len(test),
+        "held_out_test_examples": len(held_out_test),
         "microbatch_size": batch_size,
         "gradient_accumulation": accumulation,
         "effective_batch_size": effective_batch_size,
@@ -785,12 +940,24 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         ),
         "learning_rate_schedule": lr_schedule,
         "minimum_learning_rate_ratio": min_lr_ratio,
+        "optimizer_update_count": optimizer_update_count,
+        "zero_gradient_steps": zero_gradient_steps,
+        "gradient_clipped_steps": clipped_steps,
+        "gradient_clip_fraction": clipped_steps / max(1, len(history)),
+        "mean_gradient_clip_scale_estimate": float(np.mean(clip_scale_values)) if clip_scale_values else None,
     }
     test_report = {
         "objective": {"name": objective_name, "mass_budget": mass_budget},
         "training_plan": training_plan,
         "evaluation_only": True,
         "used_for_checkpoint_selection": False,
+        "checkpoint_selection": {
+            "metric": "validation.mean_negative_set_loss",
+            "best_step": int(best_validation_record["step"]),
+            "best_validation_loss": float(best_validation_record["validation_loss"]),
+            "checkpoint_file": "checkpoint_best_validation.pt",
+            "test_splits_used_for_selection": False,
+        },
         "starting_metrics": starting_metrics,
         "training_history": history,
         "metrics": final_metrics,

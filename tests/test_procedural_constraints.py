@@ -51,10 +51,10 @@ def test_heldout_pairs_recombine_only_step_values_seen_during_training():
     heldout_rules = {task.rules for task in tasks["held_out_test"]}
     train_steps = {step for rule in train_rules for step in rule.step_sizes}
     heldout_steps = {step for rule in heldout_rules for step in rule.step_sizes}
-    assert len(train_rules) == 6
-    assert len(heldout_rules) == 6
+    assert len(train_rules) == 24
+    assert len(heldout_rules) == 12
     assert train_rules.isdisjoint(heldout_rules)
-    assert train_steps == heldout_steps == {1, 2, 3, 4, 5, 6}
+    assert train_steps == heldout_steps == set(range(1, 16))
     assert all(rule.require_even_source_for_step is None for rule in train_rules | heldout_rules)
 
 
@@ -99,12 +99,12 @@ def test_heldout_rules_recombine_seen_rule_grammar_without_new_operators():
 
 def test_training_split_can_expand_without_reusing_evaluation_contexts(tmp_path):
     summary = write_dataset(
-        tmp_path, seed=52, per_rule=32, train_per_rule=64
+        tmp_path, seed=52, per_rule=24, train_per_rule=40
     )
-    assert summary["splits"]["train"]["samples"] == 6 * 64
-    assert summary["splits"]["validation"]["samples"] == 6 * 32
-    assert summary["splits"]["test"]["samples"] == 6 * 32
-    assert summary["splits"]["held_out_test"]["samples"] == 6 * 32
+    assert summary["splits"]["train"]["samples"] == 24 * 40
+    assert summary["splits"]["validation"]["samples"] == 24 * 24
+    assert summary["splits"]["test"]["samples"] == 24 * 24
+    assert summary["splits"]["held_out_test"]["samples"] == 12 * 24
 
     contexts = {}
     for split in ("train", "validation", "test", "held_out_test"):
@@ -125,30 +125,59 @@ def test_training_split_can_expand_without_reusing_evaluation_contexts(tmp_path)
 
 
 
-def test_run31_uses_full_unique_context_pool_without_split_overlap(tmp_path):
+def test_run32_uses_balanced_rule_diversity_and_disjoint_contexts(tmp_path):
     summary = write_dataset(
-        tmp_path, seed=1337, per_rule=32, train_per_rule=176
+        tmp_path, seed=1337, per_rule=32, train_per_rule=48
     )
-    assert summary["splits"]["train"]["samples"] == 6 * 176
-    assert summary["splits"]["validation"]["samples"] == 6 * 32
-    assert summary["splits"]["test"]["samples"] == 6 * 32
-    assert summary["splits"]["held_out_test"]["samples"] == 6 * 32
+    assert summary["version"] == "procedural-goal-constraints-v3-rule-generalization"
+    assert summary["experiment_profile"] == "run32_balanced_rule_composition_v1"
+    assert summary["splits"]["train"]["samples"] == 24 * 48
+    assert summary["splits"]["validation"]["samples"] == 24 * 32
+    assert summary["splits"]["test"]["samples"] == 24 * 32
+    assert summary["splits"]["held_out_test"]["samples"] == 12 * 32
+    assert summary["splits"]["train"]["distinct_rule_signatures"] == 24
+    assert summary["splits"]["held_out_test"]["distinct_rule_signatures"] == 12
+    assert summary["splits"]["train"]["rule_pair_parity_counts"] == {
+        "odd_odd": 8, "even_even": 8, "mixed": 8
+    }
+    assert summary["splits"]["held_out_test"]["rule_pair_parity_counts"] == {
+        "odd_odd": 4, "even_even": 4, "mixed": 4
+    }
 
     contexts = {}
+    signatures = {}
     for split in ("train", "validation", "test", "held_out_test"):
         records = [
             json.loads(line)
             for line in (tmp_path / f"constraints_{split}.jsonl").read_text().splitlines()
         ]
         contexts[split] = {record["context"] for record in records}
+        signatures[split] = {record["rule_sha256"] for record in records}
         assert len(contexts[split]) == len(records)
 
-    assert len(contexts["train"]) == 1056
-    assert contexts["train"].isdisjoint(contexts["validation"])
-    assert contexts["train"].isdisjoint(contexts["test"])
-    assert contexts["validation"].isdisjoint(contexts["test"])
-    assert contexts["held_out_test"].isdisjoint(contexts["train"] | contexts["validation"] | contexts["test"])
+    assert signatures["train"] == signatures["validation"] == signatures["test"]
+    assert len(signatures["train"]) == 24
+    assert len(signatures["held_out_test"]) == 12
+    assert signatures["train"].isdisjoint(signatures["held_out_test"])
+    for left, right in (
+        ("train", "validation"),
+        ("train", "test"),
+        ("validation", "test"),
+        ("train", "held_out_test"),
+        ("validation", "held_out_test"),
+        ("test", "held_out_test"),
+    ):
+        assert contexts[left].isdisjoint(contexts[right])
 
-    # 176 train + 32 validation + 32 test exactly consumes all 240
-    # reachable non-identical start/goal pairs for each seen rule signature.
-    assert summary["splits"]["train"]["distinct_rule_signatures"] == 6
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    train_values = {
+        value
+        for rule in manifest["splits"]["train"]["rule_signatures"]
+        for value in rule["step_sizes"]
+    }
+    heldout_values = {
+        value
+        for rule in manifest["splits"]["held_out_test"]["rule_signatures"]
+        for value in rule["step_sizes"]
+    }
+    assert train_values == heldout_values == set(range(1, 16))

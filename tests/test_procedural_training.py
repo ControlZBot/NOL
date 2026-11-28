@@ -74,6 +74,13 @@ training:
     test_report = json.loads((tmp_path / "run" / "test_report.json").read_text())
     assert test_report["evaluation_only"] is True
     assert test_report["objective"]["name"] == "negative_set_log_odds"
+    assert test_report["checkpoint_selection"]["metric"] == "validation.mean_negative_set_loss"
+    assert test_report["checkpoint_selection"]["test_splits_used_for_selection"] is False
+    assert (tmp_path / "run" / "checkpoint_best_validation.pt").exists()
+    assert (tmp_path / "run" / "best_validation.json").exists()
+    assert test_report["training_plan"]["optimizer_update_count"] >= 1
+    assert test_report["training_plan"]["zero_gradient_steps"] >= 0
+    assert test_report["training_plan"]["gradient_clipped_steps"] >= 0
     assert set(test_report["metrics"]) == {
         "train", "validation", "test_in_distribution", "test_held_out_rules"
     }
@@ -86,6 +93,9 @@ training:
     assert first_step["optimizer_update_applied"] is True
     assert first_step["gradient_norm_pre_clip"] > 0
     assert first_step["gradient_norm_post_clip"] <= 1.0
+    assert "gradient_was_clipped" in first_step
+    assert 0.0 < first_step["gradient_clip_scale_estimate"] <= 1.0
+    assert "zero_gradient_batch" in first_step
     assert first_step["mean_forbidden_mass"] >= 0.0
     assert first_step["max_forbidden_mass"] >= first_step["mean_forbidden_mass"]
     assert 0.0 <= first_step["active_fraction_over_budget"] <= 1.0
@@ -100,6 +110,12 @@ training:
     assert "forbidden_mass_quantiles" in test_report["metrics"]["test_in_distribution"]
     assert "legal_mass_quantiles" in test_report["metrics"]["test_in_distribution"]
     assert "top1_confidence_quantiles" in test_report["metrics"]["test_in_distribution"]
+    assert "top1_expected_calibration_error" in test_report["metrics"]["test_in_distribution"]
+    assert "top1_brier_score" in test_report["metrics"]["test_in_distribution"]
+    assert "confidence_calibration_bins" in test_report["metrics"]["test_in_distribution"]
+    assert "macro_mean_per_rule_top1_legal_rate" in test_report["metrics"]["test_in_distribution"]
+    assert "minimum_per_rule_top1_legal_rate" in test_report["metrics"]["test_in_distribution"]
+    assert "rule_descriptor" in next(iter(test_report["metrics"]["test_in_distribution"]["per_rule"].values()))
     assert "output_entropy_quantiles_nats" in test_report["metrics"]["test_in_distribution"]
     assert "test_in_distribution" in first_step
     assert first_step["test_in_distribution"]["sample_count"] > 0
@@ -143,6 +159,11 @@ def test_procedural_evaluation_reports_set_mass_not_individual_class_probability
     assert all(item["samples"] == 2 for item in metrics["per_rule"].values())
     assert all("top1_legal_rate" in item for item in metrics["per_rule"].values())
     assert 0.0 <= metrics["top1_confidence_accuracy_gap"] <= 1.0
+    assert 0.0 <= metrics["top1_expected_calibration_error"] <= 1.0
+    assert 0.0 <= metrics["top1_brier_score"] <= 1.0
+    assert 0.0 <= metrics["macro_mean_per_rule_top1_legal_rate"] <= 1.0
+    assert 0.0 <= metrics["minimum_per_rule_top1_legal_rate"] <= 1.0
+    assert all(0.0 <= item["absolute_calibration_error"] <= 1.0 for item in metrics["confidence_calibration_bins"])
     assert metrics["explicit_negative_class_count"] > metrics["negative_positions"]
     assert metrics["mean_out_of_alphabet_mass"] > 0.0
     assert metrics["mean_illegal_in_alphabet_mass"] > 0.0

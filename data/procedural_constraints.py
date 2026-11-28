@@ -139,30 +139,73 @@ def verify_negative_labels(
 
 
 def _rule_splits() -> dict[str, list[TransitionRules]]:
-    # First establish whether the objective learns the task at all:
-    # train/validation/test use the same rule signatures but independently
-    # generated examples. A separate held_out_test split measures rule
-    # composition generalization without conflating it with basic learning.
-    # Balanced compositional split over six primitive step values.
-    # Every step value (1..6) occurs exactly twice in both the seen and held-out
-    # pair sets; only the pairings differ. This tests recombination rather than
-    # introducing unseen step values or a new operator.
-    seen_rules = [
-        TransitionRules(16, (1, 2)),
-        TransitionRules(16, (2, 3)),
-        TransitionRules(16, (3, 4)),
-        TransitionRules(16, (4, 5)),
-        TransitionRules(16, (5, 6)),
-        TransitionRules(16, (1, 6)),
+    """Return a balanced compositional split for Run #32.
+
+    The same 15 primitive step values (1..15) occur in both train and held-out
+    partitions. The split holds out pairs, not primitive values or operators.
+    Each partition is balanced across odd/odd, even/even, and mixed-parity pairs.
+
+    Every seen pair has at least 112 reachable ordered start/goal contexts.
+    Run #32 allocates 48 train, 32 validation, and 32 in-distribution test
+    contexts per seen pair (112 total).
+    """
+    seen_pairs = [
+        # Odd / odd: 8 pairs.
+        (1, 3), (3, 5), (5, 7), (7, 9),
+        (9, 11), (11, 13), (1, 15), (5, 15),
+        # Even / even: 8 pairs. Each has gcd(16, a, b) == 2.
+        (2, 4), (4, 6), (6, 8), (8, 10),
+        (10, 12), (12, 14), (2, 14), (4, 10),
+        # Mixed parity: 8 pairs.
+        (1, 2), (3, 4), (5, 6), (7, 8),
+        (9, 10), (11, 12), (13, 14), (1, 14),
     ]
-    held_out_rules = [
-        TransitionRules(16, (1, 3)),
-        TransitionRules(16, (2, 4)),
-        TransitionRules(16, (3, 5)),
-        TransitionRules(16, (4, 6)),
-        TransitionRules(16, (1, 5)),
-        TransitionRules(16, (2, 6)),
+    held_out_pairs = [
+        # Odd / odd: 4 unseen pairings.
+        (1, 7), (3, 9), (5, 11), (13, 15),
+        # Even / even: 4 unseen pairings.
+        (2, 6), (4, 8), (6, 10), (8, 14),
+        # Mixed parity: 4 unseen pairings.
+        (1, 4), (3, 8), (5, 12), (9, 14),
     ]
+    if len(set(seen_pairs)) != len(seen_pairs):
+        raise RuntimeError("training rule-pair split contains duplicates")
+    if len(set(held_out_pairs)) != len(held_out_pairs):
+        raise RuntimeError("held-out rule-pair split contains duplicates")
+    if set(seen_pairs) & set(held_out_pairs):
+        raise RuntimeError("seen and held-out rule pairs must be disjoint")
+
+    primitive_values = set(range(1, 16))
+    seen_values = {value for pair in seen_pairs for value in pair}
+    held_out_values = {value for pair in held_out_pairs for value in pair}
+    if seen_values != primitive_values or held_out_values != primitive_values:
+        raise RuntimeError("every primitive step value must occur in both partitions")
+
+    def parity_bucket(pair):
+        a, b = pair
+        if a % 2 and b % 2:
+            return "odd_odd"
+        if a % 2 == 0 and b % 2 == 0:
+            return "even_even"
+        return "mixed"
+
+    expected_seen = {"odd_odd": 8, "even_even": 8, "mixed": 8}
+    expected_held_out = {"odd_odd": 4, "even_even": 4, "mixed": 4}
+    seen_counts = {
+        key: sum(parity_bucket(pair) == key for pair in seen_pairs)
+        for key in expected_seen
+    }
+    held_out_counts = {
+        key: sum(parity_bucket(pair) == key for pair in held_out_pairs)
+        for key in expected_held_out
+    }
+    if seen_counts != expected_seen:
+        raise RuntimeError("training rule pairs are not parity balanced")
+    if held_out_counts != expected_held_out:
+        raise RuntimeError("held-out rule pairs are not parity balanced")
+
+    seen_rules = [TransitionRules(16, pair) for pair in seen_pairs]
+    held_out_rules = [TransitionRules(16, pair) for pair in held_out_pairs]
     return {
         "train": seen_rules,
         "validation": seen_rules,
@@ -273,10 +316,13 @@ def write_dataset(
         seed=seed, per_rule=per_rule, train_per_rule=train_per_rule
     )
     summary = {
-        "version": "procedural-goal-constraints-v2",
+        "version": "procedural-goal-constraints-v3-rule-generalization",
         "seed": seed,
         "input_vocab_size": 257,
         "output_vocab_size": 256,
+        "experiment_profile": "run32_balanced_rule_composition_v1",
+        "state_count": 16,
+        "primitive_step_values": list(range(1, 16)),
         "splits": {},
     }
     for split, rows in tasks.items():
@@ -330,6 +376,27 @@ def write_dataset(
         np.save(root / f"tokens_{split}.npy", tokens)
         np.save(root / f"negative_class_ids_{split}.npy", sparse_ids)
         np.save(root / f"negative_id_mask_{split}.npy", sparse_mask)
+        signature_rows = {}
+        parity_counts = {"odd_odd": 0, "even_even": 0, "mixed": 0}
+        for row in rows:
+            rule_payload = json.dumps(asdict(row.rules), sort_keys=True)
+            rule_hash = hashlib.sha256(rule_payload.encode("utf-8")).hexdigest()
+            a = row.rules.step_sizes[0]
+            b = row.rules.step_sizes[1] if len(row.rules.step_sizes) > 1 else 0
+            parity = (
+                "odd_odd" if a % 2 and b % 2 else
+                "even_even" if a % 2 == 0 and b % 2 == 0 else
+                "mixed"
+            )
+            signature_rows[rule_hash] = {
+                "sha256": rule_hash,
+                "step_sizes": list(row.rules.step_sizes),
+                "state_count": row.rules.state_count,
+                "parity_bucket": parity,
+            }
+        for details in signature_rows.values():
+            parity_counts[details["parity_bucket"]] += 1
+
         summary["splits"][split] = {
             "tasks": len(rows),
             "samples": len(rows),
@@ -341,9 +408,9 @@ def write_dataset(
             "tokens_file": f"tokens_{split}.npy",
             "negative_class_ids_file": f"negative_class_ids_{split}.npy",
             "negative_id_mask_file": f"negative_id_mask_{split}.npy",
-            "distinct_rule_signatures": len({
-                json.dumps(asdict(row.rules), sort_keys=True) for row in rows
-            }),
+            "distinct_rule_signatures": len(signature_rows),
+            "rule_pair_parity_counts": parity_counts,
+            "rule_signatures": [signature_rows[key] for key in sorted(signature_rows)],
         }
 
     (root / "manifest.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
