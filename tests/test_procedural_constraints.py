@@ -122,3 +122,33 @@ def test_training_split_can_expand_without_reusing_evaluation_contexts(tmp_path)
         ("train", "held_out_test"),
     ):
         assert contexts[left].isdisjoint(contexts[right])
+
+
+
+def test_run31_uses_full_unique_context_pool_without_split_overlap(tmp_path):
+    summary = write_dataset(
+        tmp_path, seed=1337, per_rule=32, train_per_rule=176
+    )
+    assert summary["splits"]["train"]["samples"] == 6 * 176
+    assert summary["splits"]["validation"]["samples"] == 6 * 32
+    assert summary["splits"]["test"]["samples"] == 6 * 32
+    assert summary["splits"]["held_out_test"]["samples"] == 6 * 32
+
+    contexts = {}
+    for split in ("train", "validation", "test", "held_out_test"):
+        records = [
+            json.loads(line)
+            for line in (tmp_path / f"constraints_{split}.jsonl").read_text().splitlines()
+        ]
+        contexts[split] = {record["context"] for record in records}
+        assert len(contexts[split]) == len(records)
+
+    assert len(contexts["train"]) == 1056
+    assert contexts["train"].isdisjoint(contexts["validation"])
+    assert contexts["train"].isdisjoint(contexts["test"])
+    assert contexts["validation"].isdisjoint(contexts["test"])
+    assert contexts["held_out_test"].isdisjoint(contexts["train"] | contexts["validation"] | contexts["test"])
+
+    # 176 train + 32 validation + 32 test exactly consumes all 240
+    # reachable non-identical start/goal pairs for each seen rule signature.
+    assert summary["splits"]["train"]["distinct_rule_signatures"] == 6
