@@ -44,3 +44,15 @@ def test_contextual_generator_requires_enough_examples_for_disjoint_demos():
     import pytest
     with pytest.raises(ValueError, match="at least 5 contexts per rule"):
         generate_contextual_tasks(seed=105, per_rule=4, train_per_rule=8)
+
+
+
+def test_contextual_context_lengths_scale_with_demonstration_count():
+    expected = {2: 55, 4: 103, 8: 199}  # Includes BOS.
+    for demonstrations, sequence_length in expected.items():
+        tasks = generate_contextual_tasks(
+            seed=106, per_rule=9, train_per_rule=9,
+            demonstrations=demonstrations,
+        )
+        assert len(tasks["train"][0]["demonstrations"]) == demonstrations
+        assert len(tasks["train"][0]["context"]) + 1 == sequence_length

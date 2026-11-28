@@ -25,13 +25,13 @@ def _forbidden_bits(rules, source, goal):
     return "".join("0" if state in legal else "1" for state in range(rules.state_count))
 
 
-def _encode_context(rules, rng, start, goal, split_pairs):
+def _encode_context(rules, rng, start, goal, split_pairs, demonstrations):
     if (start, goal) not in split_pairs:
         raise ValueError("query pair is not in this split's context pool")
     candidates = [pair for pair in split_pairs if pair != (start, goal)]
-    if len(candidates) < DEMONSTRATIONS:
+    if len(candidates) < demonstrations:
         raise ValueError("split pool is too small for disjoint demonstrations")
-    chosen = rng.sample(candidates, DEMONSTRATIONS)
+    chosen = rng.sample(candidates, demonstrations)
     rows, records = [], []
     for index, (source, target) in enumerate(chosen):
         bits = _forbidden_bits(rules, source, target)
@@ -44,15 +44,18 @@ def _encode_context(rules, rng, start, goal, split_pairs):
     return "".join(rows), records
 
 
-def generate_contextual_tasks(*, seed=1337, per_rule=16, train_per_rule=None):
+def generate_contextual_tasks(*, seed=1337, per_rule=16, train_per_rule=None, demonstrations=DEMONSTRATIONS):
+    demonstrations = int(demonstrations)
+    if demonstrations < 1:
+        raise ValueError("demonstrations must be positive")
     if per_rule < 1:
         raise ValueError("per_rule must be positive")
     if train_per_rule is None:
         train_per_rule = per_rule
-    if train_per_rule < DEMONSTRATIONS + 1 or per_rule < DEMONSTRATIONS + 1:
+    if train_per_rule < demonstrations + 1 or per_rule < demonstrations + 1:
         raise ValueError(
-            f"each split needs at least {DEMONSTRATIONS + 1} contexts per rule "
-            "to keep four distinct demonstrations separate from each query"
+            f"each split needs at least {demonstrations + 1} contexts per rule "
+            f"to keep {demonstrations} distinct demonstrations separate from each query"
         )
     rng = random.Random(seed)
     result = {name: [] for name in ("train", "validation", "test", "held_out_test")}
@@ -85,7 +88,7 @@ def generate_contextual_tasks(*, seed=1337, per_rule=16, train_per_rule=None):
                 raise ValueError(f"requested {count} disjoint query pairs for {split}; available={len(split_pairs)}")
             pair_offsets[signature] += count
             for sample_index, (start, goal) in enumerate(split_pairs):
-                context, demonstrations = _encode_context(rules, rng, start, goal, split_pairs)
+                context, demonstrations = _encode_context(rules, rng, start, goal, split_pairs, demonstrations)
                 legal = shortest_path_next_states(rules, start, goal)
                 path = _shortest_path(rules, start, goal)
                 if not legal or path is None:
@@ -107,14 +110,14 @@ def generate_contextual_tasks(*, seed=1337, per_rule=16, train_per_rule=None):
     return result
 
 
-def write_contextual_dataset(output_dir, *, seed=1337, per_rule=16, train_per_rule=None):
+def write_contextual_dataset(output_dir, *, seed=1337, per_rule=16, train_per_rule=None, demonstrations=DEMONSTRATIONS):
     root = Path(output_dir)
     root.mkdir(parents=True, exist_ok=True)
-    tasks = generate_contextual_tasks(seed=seed, per_rule=per_rule, train_per_rule=train_per_rule)
+    tasks = generate_contextual_tasks(seed=seed, per_rule=per_rule, train_per_rule=train_per_rule, demonstrations=demonstrations)
     all_hashes = {}
     manifest = {
         "version": SCHEMA, "seed": seed, "state_count": 16,
-        "demonstrations_per_context": DEMONSTRATIONS,
+        "demonstrations_per_context": demonstrations,
         "rule_descriptor_in_input": False, "positive_targets_in_optimizer_data": False,
         "splits": {},
     }
@@ -145,7 +148,7 @@ def write_contextual_dataset(output_dir, *, seed=1337, per_rule=16, train_per_ru
                 optimizer_record = {
                     "schema": SCHEMA, "task_id": row["task_id"], "split": split,
                     "context": row["context"], "context_sha256": row["context_sha256"],
-                    "demonstration_count": DEMONSTRATIONS,
+                    "demonstration_count": demonstrations,
                     "forbidden_byte_ids": forbidden_ids,
                     "negative_label_source": "formal_transition_graph_query_complement",
                 }

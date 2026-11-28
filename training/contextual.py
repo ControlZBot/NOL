@@ -181,10 +181,17 @@ def train_contextual(config_path, data_dir):
         )
         if not torch.isfinite(grad_norm):
             raise FloatingPointError(f"non-finite contextual gradient at step {step}")
-        optimizer.step()
+        gradient_norm_value = float(grad_norm.detach().cpu())
+        update_applied = gradient_norm_value > 0.0
+        # A zero-signal batch must not trigger AdamW weight decay or stale
+        # optimizer momentum; no update is applied without negative gradient.
+        if update_applied:
+            optimizer.step()
         row = {"step": step, "train_loss": float(stats.loss.detach().cpu()),
                "train_forbidden_mass": float(stats.negative_mass.cpu()),
-               "gradient_norm_pre_clip": float(grad_norm)}
+               "gradient_norm_pre_clip": gradient_norm_value,
+               "gradient_was_clipped": gradient_norm_value > float(training.get("grad_clip", 1.0)),
+               "optimizer_update_applied": update_applied}
         interval = int(training.get("eval_every", 0))
         if interval and (step + 1) % interval == 0:
             row["validation"] = evaluate_contextual(model, validation, batch_size, device, objective)
@@ -201,6 +208,9 @@ def train_contextual(config_path, data_dir):
             "held_out_rules": evaluate_contextual(model, heldout, batch_size, device, objective),
         },
         "training_history": history,
+        "optimizer_update_count": sum(bool(row["optimizer_update_applied"]) for row in history),
+        "zero_gradient_steps": sum(not bool(row["optimizer_update_applied"]) for row in history),
+        "gradient_clipped_steps": sum(bool(row["gradient_was_clipped"]) for row in history),
         "positive_targets_used_for_optimization": False,
         "rule_descriptors_visible_to_optimizer": False,
         "checkpoint_selection": "fixed final step; validation is diagnostic only in this initial implementation",
