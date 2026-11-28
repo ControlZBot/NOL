@@ -92,8 +92,11 @@ def evaluate_contextual(model, dataset, batch_size, device, objective):
             logits = model(tokens)
             stats = compute_procedural_objective(logits, ids, mask, objective)
             probabilities = logits[:, -1].float().softmax(-1)
-            forbidden = torch.zeros_like(probabilities, dtype=torch.bool)
-            forbidden.scatter_(1, ids[:, -1].long(), mask[:, -1])
+            forbidden_counts = torch.zeros_like(probabilities, dtype=torch.int32)
+            forbidden_counts.scatter_add_(
+                1, ids[:, -1].long(), mask[:, -1].to(torch.int32)
+            )
+            forbidden = forbidden_counts > 0
             forbidden_mass += float((probabilities * forbidden).sum(-1).sum().cpu())
             legal_mass += float((probabilities * legal).sum(-1).sum().cpu())
             predictions = probabilities.argmax(-1)
