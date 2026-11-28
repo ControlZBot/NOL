@@ -50,7 +50,7 @@ The target-GPU profile must:
 
 The reported optimizer-compute estimate is a lower bound. Validation, checkpoint serialization, data loading, startup, interruptions, and accelerator-session limits must be measured or budgeted separately.
 
-TPU v5e-8 remains optional and profile-only. Eight-core TPU training, distributed optimization, and TPU checkpoint recovery are not implemented. TPU work must not block the CUDA baseline.
+TPU v5e-8 remains optional and profile-only. Eight-core TPU training, distributed optimization, XLA-specific checkpoint/restart, and measured TPU memory/throughput are not implemented or validated. A proposed 100,000-step TPU run is therefore not yet launch-ready; it requires a dedicated implementation and profile before committing the full corpus/training budget. TPU work must not block the CUDA baseline.
 
 ## Natural-language corpus gate
 
