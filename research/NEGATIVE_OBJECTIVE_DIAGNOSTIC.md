@@ -109,3 +109,63 @@ This is a controlled test of whether broader exposure to primitive rule values a
 more seen combinations improves transfer to unseen pairings. It is not evidence of
 general reasoning or language learning. Do not launch the GPU run until CI passes
 and the user explicitly authorizes it.
+
+
+## Extended Run #31 plan (2026-11-28)
+
+The next GPU diagnostic extends the training horizon because the previous
+1,000-step ceiling did not establish whether the measured trend had plateaued.
+The extended run is still an experiment, not main language-model training.
+
+### Data coverage
+
+- Six seen rule signatures and six held-out recombinations remain unchanged.
+- Each seen rule signature has 240 reachable, distinct start/goal contexts.
+- Allocate 176 contexts per seen signature to training, 32 to validation, and
+  32 to the in-distribution test. This uses all 240 contexts without overlap.
+- Training therefore contains 6 × 176 = 1,056 unique contexts.
+- Validation and in-distribution test each contain 6 × 32 = 192 examples.
+- Held-out-rule test contains 6 × 32 = 192 examples and remains unseen by the
+  optimizer.
+- Held-out metrics remain evaluation-only and cannot control optimizer updates
+  or checkpoint selection.
+
+### Longer optimization horizon
+
+- 6,000 optimizer steps, with effective batch size 8 (microbatch 4 × accumulation 2).
+- 48,000 nominal training-example presentations, approximately 45.45 passes
+  through the 1,056 unique training contexts.
+- Peak learning rate 3e-5, 100-step linear warmup, then cosine decay to 15% of peak.
+- Dropout 0.05 and AdamW weight decay 0.001 are mild regularization hypotheses,
+  not established improvements.
+- Evaluate all four splits every 200 steps; save optimizer/model checkpoints
+  every 1,500 steps.
+- Record gradient-group norms every 50 steps to reduce diagnostic GPU
+  synchronization overhead.
+- The report records the configured optimizer-step count, unique training
+  contexts, effective batch size, nominal example presentations, approximate
+  dataset passes, and learning-rate endpoints.
+- The Kaggle collector retains test_report.json, metrics.jsonl, and
+  data_contract.json so the step-by-step trace is available alongside final
+  metrics when the output files are published.
+
+### What this run can establish
+
+The longer horizon can reveal whether in-distribution and held-out performance
+continue improving after step 1,000, plateau, or deteriorate. The larger
+training split removes unused contexts from the finite rule-pair pool. Neither
+change guarantees better results: longer optimization may overfit, and mild
+regularization may help or hurt. Keep the 70% held-out accuracy and other
+readiness gates as measured criteria, not promised outcomes.
+
+This experiment still does not establish language learning. The 100,000-step
+main run is a separate, corpus-dependent milestone and remains blocked until
+the full natural-language data, rights review, negative-label audit, target
+preflight, and checkpoint-resume requirements pass.
+
+### TPU readiness boundary
+
+The current TPU notebook path is profile-only. Eight-core TPU training,
+distributed optimizer synchronization, XLA-specific checkpoint/restart, and
+measured TPU memory/throughput have not been implemented or verified. A
+100,000-step TPU run must not be scheduled until those engineering gates pass.
