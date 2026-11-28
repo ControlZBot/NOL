@@ -38,4 +38,4 @@ training:
   num_workers: 0
   amp: false
   require_cuda: true
-  output_dir: runs/procedural_experiments/architecture_no_unified_constraint_field\n
+  output_dir: runs/procedural_experiments/architecture_no_unified_constraint_field

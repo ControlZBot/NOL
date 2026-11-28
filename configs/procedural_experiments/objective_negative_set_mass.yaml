@@ -1,6 +1,6 @@
 seed: 1337
 objective:
-  name: negative_set_log_odds
+  name: negative_set_mass
   mass_budget: 0.01
 model:
   vocab_size: 257
@@ -38,4 +38,4 @@ training:
   num_workers: 0
   amp: false
   require_cuda: true
-  output_dir: runs/procedural_experiments/objective_negative_set_mass\n
+  output_dir: runs/procedural_experiments/objective_negative_set_mass

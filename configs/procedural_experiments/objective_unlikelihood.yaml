@@ -1,7 +1,7 @@
 seed: 1337
 objective:
-  name: negative_set_log_odds
-  mass_budget: 0.01
+  name: unlikelihood
+  eps: 1.0e-7
 model:
   vocab_size: 257
   output_vocab_size: 256
@@ -38,4 +38,4 @@ training:
   num_workers: 0
   amp: false
   require_cuda: true
-  output_dir: runs/procedural_experiments/objective_unlikelihood\n
+  output_dir: runs/procedural_experiments/objective_unlikelihood

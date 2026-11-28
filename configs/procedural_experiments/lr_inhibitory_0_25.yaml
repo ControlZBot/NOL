@@ -22,7 +22,8 @@ optimizer:
   lr: 0.00003
   betas: [0.9, 0.95]
   eps: 1.0e-8
-  weight_decay: 0.001\n  inhibitory_lr_multiplier: 0.25
+  weight_decay: 0.001
+  inhibitory_lr_multiplier: 0.25
 training:
   batch_size: 4
   grad_accum: 2
@@ -38,4 +39,4 @@ training:
   num_workers: 0
   amp: false
   require_cuda: true
-  output_dir: runs/procedural_experiments/lr_inhibitory_0_25\n
+  output_dir: runs/procedural_experiments/lr_inhibitory_0_25

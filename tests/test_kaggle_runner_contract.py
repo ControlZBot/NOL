@@ -122,12 +122,13 @@ def test_kaggle_runner_waits_for_and_verifies_exact_source_bundle():
     assert "BUILD_INFO.json" in code
 
 
-def test_procedural_gpu_config_uses_conservative_lr_and_matching_fallback():
+def test_procedural_gpu_config_uses_run32_defaults_and_selectable_config():
     config = yaml.safe_load((ROOT / "configs" / "procedural_gpu.yaml").read_text(encoding="utf-8"))
     assert config["optimizer"]["lr"] == 0.00003
     assert config["training"]["warmup_steps"] == 100
     assert config["training"]["eval_every"] == 200
     assert config["training"]["full_eval_every"] == 600
+    assert config["objective"]["name"] == "negative_set_log_odds"
 
     notebook = json.loads((ROOT / "notebooks" / "kaggle_train.ipynb").read_text(encoding="utf-8"))
     code = "\\n".join(
@@ -135,12 +136,9 @@ def test_procedural_gpu_config_uses_conservative_lr_and_matching_fallback():
         for cell in notebook["cells"]
         if cell.get("cell_type") == "code"
     )
-    fallback_start = code.index("if RUN_MODE == 'procedural':")
-    fallback_end = code.index("elif RUN_MODE == 'smoke':", fallback_start)
-    fallback = code[fallback_start:fallback_end]
-    assert "lr: 0.00003" in fallback
-    assert "warmup_steps: 100" in fallback
-    assert "full_eval_every: 600" in fallback
+    assert "PROCEDURAL_CONFIG = 'LOCAL_PROCEDURAL_CONFIG'" in code
+    assert "CONFIG = (PROJECT / PROCEDURAL_CONFIG).resolve()" in code
+    assert "config_root = (PROJECT / 'configs').resolve()" in code
 
 
 

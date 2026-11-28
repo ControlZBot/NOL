@@ -38,4 +38,4 @@ training:
   num_workers: 0
   amp: false
   require_cuda: true
-  output_dir: runs/procedural_experiments/architecture_no_inhibitory_stream\n
+  output_dir: runs/procedural_experiments/architecture_no_inhibitory_stream
