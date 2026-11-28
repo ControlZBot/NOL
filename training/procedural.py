@@ -505,6 +505,29 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         declared = manifest.get("splits", {}).get(split)
         if declared is None or int(declared.get("samples", -1)) != len(dataset):
             raise ValueError(f"procedural manifest sample count mismatch in {split}")
+        declared_rule_rows = declared.get("rule_signatures")
+        if not isinstance(declared_rule_rows, list):
+            raise ValueError(f"procedural manifest lacks rule-signature inventory in {split}")
+        declared_rule_hashes = {
+            str(row.get("sha256")) for row in declared_rule_rows
+            if isinstance(row, dict) and row.get("sha256")
+        }
+        if declared_rule_hashes != dataset.rule_signatures:
+            raise ValueError(f"procedural manifest rule-signature inventory mismatch in {split}")
+        if int(declared.get("distinct_rule_signatures", -1)) != len(dataset.rule_signatures):
+            raise ValueError(f"procedural manifest rule-signature count mismatch in {split}")
+        if len(declared_rule_rows) != len(dataset.rule_signatures):
+            raise ValueError(f"procedural manifest contains duplicate or missing rule signatures in {split}")
+        if split in ("train", "held_out_test"):
+            primitive_values = {
+                int(value)
+                for rule_row in declared_rule_rows
+                for value in rule_row.get("step_sizes", [])
+            }
+            if primitive_values != set(range(1, 16)):
+                raise ValueError(
+                    f"Run #32 {split} rules do not cover every primitive step value 1..15"
+                )
     for split in ("validation", "test"):
         if datasets[split].rule_signatures != train_data.rule_signatures:
             raise ValueError(f"{split} must reuse training rule signatures for in-distribution evaluation")

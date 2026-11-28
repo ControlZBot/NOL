@@ -65,10 +65,10 @@ training:
     assert report["status"] == "completed"
     assert report["steps"] == 2
     assert report["training_plan"]["optimizer_steps"] == 2
-    assert report["training_plan"]["unique_training_examples"] == 12
+    assert report["training_plan"]["unique_training_examples"] == 48
     assert report["training_plan"]["effective_batch_size"] == 2
     assert report["training_plan"]["nominal_example_presentations"] == 4
-    assert report["training_plan"]["approximate_dataset_passes"] == pytest.approx(4 / 12)
+    assert report["training_plan"]["approximate_dataset_passes"] == pytest.approx(4 / 48)
     assert report["test"]["explicit_negative_class_count"] > 0
     assert (tmp_path / "run" / "checkpoint_final.pt").exists()
     test_report = json.loads((tmp_path / "run" / "test_report.json").read_text())
@@ -76,6 +76,17 @@ training:
     assert test_report["objective"]["name"] == "negative_set_log_odds"
     assert test_report["checkpoint_selection"]["metric"] == "validation.mean_negative_set_loss"
     assert test_report["checkpoint_selection"]["test_splits_used_for_selection"] is False
+    expected_best_validation = min(
+        [test_report["starting_metrics"]["validation"]["mean_negative_set_loss"]]
+        + [
+            row["validation"]["mean_negative_set_loss"]
+            for row in test_report["training_history"]
+            if "validation" in row
+        ]
+    )
+    assert test_report["checkpoint_selection"]["best_validation_loss"] == pytest.approx(
+        expected_best_validation
+    )
     assert (tmp_path / "run" / "checkpoint_best_validation.pt").exists()
     assert (tmp_path / "run" / "best_validation.json").exists()
     assert test_report["training_plan"]["optimizer_update_count"] >= 1
