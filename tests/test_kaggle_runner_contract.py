@@ -142,7 +142,7 @@ def test_procedural_gpu_config_uses_run32_defaults_and_selectable_config():
 
 
 
-def test_run32_procedural_runner_has_a_90_minute_kaggle_budget():
+def test_run34_procedural_runner_has_queue_and_execution_budget():
     workflow_text = (ROOT / ".github" / "workflows" / "kaggle-runner.yml").read_text(encoding="utf-8")
     workflow = yaml.safe_load(workflow_text)
     steps = workflow["jobs"]["run"]["steps"]
@@ -150,20 +150,21 @@ def test_run32_procedural_runner_has_a_90_minute_kaggle_budget():
         step for step in steps
         if step["name"] == "Select bounded experiment and prepare Kaggle notebook"
     )
-    assert "KAGGLE_TIMEOUT=5400" in mode_step["run"]
-    assert workflow["jobs"]["run"]["timeout-minutes"] == 180
+    assert "KAGGLE_TIMEOUT=10800" in mode_step["run"]
+    assert "MAX_POLLS=$((KAGGLE_TIMEOUT / 60 + 60))" in mode_step["run"]
+    assert workflow["jobs"]["run"]["timeout-minutes"] == 300
     assert "best_validation[.]json" in workflow_text
 
 
 
-def test_procedural_experiment_configs_are_selectable_and_run32_default_is_preserved():
+def test_procedural_experiment_configs_are_selectable_and_run34_default_is_preserved():
     workflow = yaml.safe_load(
         (ROOT / ".github" / "workflows" / "kaggle-runner.yml").read_text(encoding="utf-8")
     )
     events = workflow.get("on", workflow.get(True))
     inputs = events["workflow_dispatch"]["inputs"]
     choices = inputs["procedural_config"]["options"]
-    assert inputs["procedural_config"]["default"] == "configs/procedural_gpu.yaml"
+    assert inputs["procedural_config"]["default"] == "configs/run34_procedural_agc_gpu.yaml"
     assert "configs/procedural_experiments/objective_unlikelihood.yaml" in choices
     assert "configs/procedural_experiments/architecture_no_prefix_memory.yaml" in choices
 
