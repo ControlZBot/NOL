@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from statistics import mean, pstdev
 
 import yaml
 
@@ -46,10 +47,32 @@ def run_contextual_seed_sweep(
             "held_out_rules": report["metrics"]["held_out_rules"],
             "report_file": str(run_root / "training" / "test_report.json"),
         })
+    heldout_metrics = {
+        "top1_legal_accuracy": [row["held_out_rules"]["top1_legal_accuracy"] for row in results],
+        "mean_legal_mass": [row["held_out_rules"]["mean_legal_mass"] for row in results],
+        "mean_forbidden_mass": [row["held_out_rules"]["mean_forbidden_mass"] for row in results],
+        "mean_out_of_alphabet_mass": [
+            row["held_out_rules"]["mean_out_of_alphabet_mass"] for row in results
+        ],
+        "mean_illegal_in_alphabet_mass": [
+            row["held_out_rules"]["mean_illegal_in_alphabet_mass"] for row in results
+        ],
+    }
+    aggregate = {
+        metric: {
+            "mean": mean(values),
+            "population_stddev": pstdev(values),
+            "minimum": min(values),
+            "maximum": max(values),
+            "per_seed": values,
+        }
+        for metric, values in heldout_metrics.items()
+    }
     summary = {
         "experiment": "run33_independent_seed_sweep",
         "seeds": [int(seed) for seed in seeds],
         "profile_config": str(config_path),
+        "held_out_aggregate": aggregate,
         "runs": results,
         "interpretation": (
             "Independent initializations and generated datasets. Compare per-rule "

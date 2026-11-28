@@ -58,7 +58,7 @@ The first executable Run #33 path is now present:
 - Held-out evaluation uses the 12 unseen recombinations from the Run #32 split.
 - `training/contextual.py` is a separate negative-only trainer. It never passes legal masks to the objective; legal masks are loaded only by evaluation datasets.
 - `configs/run33_contextual_cpu_smoke.yaml` is a tiny CPU smoke profile.
-- `configs/run33_contextual_gpu.yaml` is a prepared 6,000-step GPU profile. It is not approved for launch until CI and the CPU smoke profile pass.
+- `configs/run33_contextual_gpu.yaml` is a prepared 3,000-step GPU profile. It is not approved for launch until CI and the CPU smoke profile pass.
 
 The task tests transfer of a hidden transition constraint from demonstrations. It does not establish language learning, broad reasoning, or general intelligence. It is also important that the demo bit masks are themselves explicit constraint observations; the experiment asks whether NOL can compose them into query constraints, not discover the transition system from raw trajectories.
 
@@ -126,3 +126,25 @@ mass (bytes outside A-P) and illegal-in-alphabet mass (A-P states that violate
 the query constraint). Their sum should equal total forbidden mass. This
 prevents an apparently good aggregate from hiding a model that only learns the
 state alphabet while failing to infer the actual rule.
+
+
+### Independent-seed reproducibility
+
+`tools/run_contextual_seed_sweep.py` runs the same selected profile over
+independent model initializations and generated datasets (default seeds
+1337, 2027, and 31415). It preserves each run's full report/checkpoints and
+writes `seed_sweep_summary.json` with per-seed results plus mean, population
+standard deviation, minimum, and maximum for held-out legal accuracy, legal
+mass, forbidden mass, and the forbidden-mass decomposition.
+
+Example (run only after choosing the GPU profile and confirming available
+runtime/storage):
+
+```bash
+python tools/run_contextual_seed_sweep.py \
+  --config configs/run33_contextual_gpu.yaml \
+  --output_dir runs/run33_seed_sweep
+```
+
+The CI test exercises the orchestration with two tiny CPU seeds; it does not
+replace the three-seed GPU experiment. No GPU seed sweep has been launched.

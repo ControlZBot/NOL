@@ -30,4 +30,6 @@ def test_contextual_seed_sweep_records_independent_seed_reports(tmp_path):
     assert [row["seed"] for row in summary["runs"]] == [11, 22]
     assert all(row["context_hashes_disjoint"] for row in summary["runs"])
     assert all(row["held_out_rules"]["samples"] == 72 for row in summary["runs"])
+    assert "top1_legal_accuracy" in summary["held_out_aggregate"]
+    assert summary["held_out_aggregate"]["top1_legal_accuracy"]["minimum"] <= summary["held_out_aggregate"]["top1_legal_accuracy"]["maximum"]
     assert (tmp_path / "sweep" / "seed_sweep_summary.json").is_file()
