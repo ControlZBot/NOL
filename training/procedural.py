@@ -18,7 +18,10 @@ from data.audit import sha256_file
 from objectives.procedural import compute_procedural_objective
 from training.amp import make_grad_scaler
 from training.checkpoint import save_checkpoint, load_checkpoint
-from training.sampler import (\n    StatefulRandomSampler, BalancedConstraintCurriculumSampler,\n    create_iterator_preserving_rng,\n)
+from training.sampler import (
+    StatefulRandomSampler, BalancedConstraintCurriculumSampler,
+    create_iterator_preserving_rng,
+)
 
 
 @contextmanager
