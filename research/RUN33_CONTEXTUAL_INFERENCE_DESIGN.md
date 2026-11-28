@@ -104,3 +104,13 @@ Run #33 has not been launched on a GPU. First require the latest CI to pass,
 then manually dispatch the Kaggle workflow with mode `contextual`, choosing
 the 4-demonstration profile as the initial baseline. The 2- and 8-demo
 profiles should follow as matched context-length comparisons.
+
+
+### Matched-compute profile budgets
+
+The 2-, 4-, and 8-demonstration GPU configs use 6,000, 3,000, and 1,500
+optimizer steps respectively, all at batch size four. With sequence lengths
+55, 103, and 199 (including BOS), this keeps nominal input-token presentations
+within roughly 11% across profiles. These are token-budget matched, not
+optimizer-step matched; reports include steps, dataset passes, and nominal
+token presentations so results can be interpreted correctly.

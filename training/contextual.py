@@ -352,6 +352,14 @@ def train_contextual(config_path, data_dir):
         "test_examples": len(test), "held_out_rule_examples": len(heldout),
         "sequence_length": int(train.tokens.shape[1]),
         "demonstrations_per_context": int(train.records[0]["demonstration_count"]),
+        "training_plan": {
+            "optimizer_steps": max_steps,
+            "batch_size": batch_size,
+            "nominal_example_presentations": max_steps * batch_size,
+            "approximate_dataset_passes": max_steps * batch_size / max(1, len(train)),
+            "nominal_token_presentations": max_steps * batch_size * int(train.tokens.shape[1]),
+            "selection_metric": "validation.negative_set_loss",
+        },
         "model": model.architecture_report(),
         "metrics": {
             "validation": evaluate_contextual(model, validation, batch_size, device, objective),

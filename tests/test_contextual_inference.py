@@ -22,3 +22,26 @@ def test_run33_contextual_mode_is_wired_into_kaggle_runner():
         "run33_contextual_8demo_gpu.yaml",
     ):
         assert (root / "configs" / name).is_file()
+
+
+
+def test_context_length_gpu_profiles_have_matched_token_budgets():
+    import yaml
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    profiles = [
+        ("run33_contextual_2demo_gpu.yaml", 55),
+        ("run33_contextual_gpu.yaml", 103),
+        ("run33_contextual_8demo_gpu.yaml", 199),
+    ]
+    budgets = []
+    for name, sequence_length in profiles:
+        config = yaml.safe_load((root / "configs" / name).read_text())
+        assert config["model"]["max_seq_len"] >= sequence_length
+        budgets.append(
+            config["training"]["max_steps"]
+            * config["training"]["batch_size"]
+            * sequence_length
+        )
+    assert max(budgets) / min(budgets) < 1.12
