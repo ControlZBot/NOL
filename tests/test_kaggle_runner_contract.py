@@ -60,7 +60,7 @@ def test_long_training_submission_is_detached_and_collect_mode_is_guarded():
 
     assert "          - collect" in workflow_text
     assert "KAGGLE_TIMEOUT=43200" in workflow_text
-    assert 'file_pattern=r"test_report[.]json$"' in workflow_text
+    assert 'file_pattern=r"(test_report[.]json|metrics[.]jsonl|data_contract[.]json)$"' in workflow_text
     assert by_name["Wait for Kaggle completion"]["if"] == (
         "env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'collect'"
     )
@@ -122,7 +122,7 @@ def test_kaggle_runner_waits_for_and_verifies_exact_source_bundle():
 def test_procedural_gpu_config_uses_conservative_lr_and_matching_fallback():
     config = yaml.safe_load((ROOT / "configs" / "procedural_gpu.yaml").read_text(encoding="utf-8"))
     assert config["optimizer"]["lr"] == 0.00003
-    assert config["training"]["warmup_steps"] == 30
+    assert config["training"]["warmup_steps"] == 100
 
     notebook = json.loads((ROOT / "notebooks" / "kaggle_train.ipynb").read_text(encoding="utf-8"))
     code = "\\n".join(
@@ -134,4 +134,4 @@ def test_procedural_gpu_config_uses_conservative_lr_and_matching_fallback():
     fallback_end = code.index("elif RUN_MODE == 'smoke':", fallback_start)
     fallback = code[fallback_start:fallback_end]
     assert "lr: 0.00003" in fallback
-    assert "warmup_steps: 30" in fallback
+    assert "warmup_steps: 100" in fallback
