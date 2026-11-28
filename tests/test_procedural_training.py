@@ -374,3 +374,40 @@ def test_nonfinite_gradient_detector_identifies_only_bad_parameters():
     second_parameter.grad[0, 0] = float("inf")
 
     assert _nonfinite_gradient_parameters(model) == [second_name]
+
+
+
+def test_cosine_learning_rate_warms_up_then_decays_smoothly():
+    from training.procedural import _scheduled_learning_rate
+
+    rates = [
+        _scheduled_learning_rate(
+            step, max_steps=1800, peak_lr=3e-5,
+            warmup_steps=30, schedule="cosine", min_lr_ratio=0.15,
+        )
+        for step in (0, 14, 29, 30, 100, 900, 1799)
+    ]
+    assert rates[0] == pytest.approx(3e-5 / 30)
+    assert rates[1] < rates[2]
+    assert rates[2] == pytest.approx(3e-5)
+    assert rates[3] == pytest.approx(3e-5)
+    assert rates[4] < rates[3]
+    assert rates[5] < rates[4]
+    assert rates[6] == pytest.approx(3e-5 * 0.15)
+
+
+def test_constant_learning_rate_preserves_previous_warmup_behavior():
+    from training.procedural import _scheduled_learning_rate
+
+    assert _scheduled_learning_rate(
+        0, max_steps=100, peak_lr=1e-4,
+        warmup_steps=10, schedule="constant",
+    ) == pytest.approx(1e-5)
+    assert _scheduled_learning_rate(
+        9, max_steps=100, peak_lr=1e-4,
+        warmup_steps=10, schedule="constant",
+    ) == pytest.approx(1e-4)
+    assert _scheduled_learning_rate(
+        99, max_steps=100, peak_lr=1e-4,
+        warmup_steps=10, schedule="constant",
+    ) == pytest.approx(1e-4)
