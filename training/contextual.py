@@ -77,8 +77,13 @@ class ContextualNegativeDataset(Dataset):
                     ):
                         raise ValueError("evaluator demonstration does not match serialized context")
                     legal_demo = set(shortest_path_next_states(rules, source, goal))
+                    if not legal_demo:
+                        raise ValueError("evaluator demonstration has no legal shortest-path successor")
                     expected_demo_forbidden = set(range(rules.state_count)) - legal_demo
-                    actual_demo_forbidden = set(int(x) for x in demo["forbidden_states"])
+                    raw_demo_forbidden = [int(x) for x in demo["forbidden_states"]]
+                    actual_demo_forbidden = set(raw_demo_forbidden)
+                    if len(raw_demo_forbidden) != len(actual_demo_forbidden):
+                        raise ValueError("evaluator demonstration repeats forbidden states")
                     expected_bits = "".join(
                         "0" if state in legal_demo else "1"
                         for state in range(rules.state_count)
@@ -102,7 +107,11 @@ class ContextualNegativeDataset(Dataset):
                 expected_legal = list(shortest_path_next_states(rules, query_source, query_goal))
                 if not legal_states or sorted(legal_states) != sorted(expected_legal):
                     raise ValueError("evaluator legal states fail formal query audit")
-                if not verify_path(rules, record["solution_path"], query_goal):
+                solution_path = record["solution_path"]
+                if (
+                    not solution_path or int(solution_path[0]) != query_source
+                    or not verify_path(rules, solution_path, query_goal)
+                ):
                     raise ValueError("evaluator solution path is invalid")
                 for state in legal_states:
                     self.legal_masks[index, ord("A") + state] = True
