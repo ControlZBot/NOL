@@ -318,6 +318,7 @@ def train_contextual(config_path, data_dir):
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=float(config["optimizer"]["lr"]),
         betas=tuple(config["optimizer"].get("betas", [0.9, 0.95])),
+        eps=float(config["optimizer"].get("eps", 1.0e-8)),
         weight_decay=float(config["optimizer"].get("weight_decay", 0.001)),
     )
     max_steps = int(training["max_steps"])
@@ -340,6 +341,21 @@ def train_contextual(config_path, data_dir):
     min_lr_ratio = float(training.get("min_lr_ratio", 0.15))
     output = Path(training.get("output_dir", "runs/run33_contextual"))
     output.mkdir(parents=True, exist_ok=True)
+    save_every = int(training.get("save_every", 0))
+    if save_every < 0:
+        raise ValueError("save_every must be non-negative")
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
+    runtime_info = {
+        "device": str(device),
+        "cuda_available": torch.cuda.is_available(),
+        "cuda_device_name": torch.cuda.get_device_name(device) if device.type == "cuda" else None,
+        "parameter_count": sum(parameter.numel() for parameter in model.parameters()),
+        "model_max_seq_len": model_config.max_seq_len,
+        "dataset_sequence_length": int(train.tokens.shape[1]),
+    }
+    if runtime_info["dataset_sequence_length"] > model_config.max_seq_len:
+        raise ValueError("Run #33 dataset sequence exceeds model max_seq_len")
     history = []
     demonstration_step_counts = {}
     nominal_token_presentations = 0
@@ -433,6 +449,13 @@ def train_contextual(config_path, data_dir):
                     "validation_loss": best_validation_loss, "step": best_validation_step,
                 }, best_checkpoint_path)
         history.append(row)
+        if save_every and (step + 1) % save_every == 0:
+            torch.save({
+                "model": {name: tensor.detach().cpu() for name, tensor in model.state_dict().items()},
+                "optimizer": optimizer.state_dict(),
+                "config": config, "seed": seed, "step": step,
+                "runtime": runtime_info,
+            }, output / "checkpoint_latest.pt")
     torch.save({
         "model": {name: tensor.detach().cpu() for name, tensor in model.state_dict().items()},
         "config": config, "seed": seed, "step": max_steps - 1,
@@ -441,6 +464,13 @@ def train_contextual(config_path, data_dir):
     report = {
         "experiment": "run33_rule_hidden_contextual_inference",
         "seed": seed, "objective": objective,
+        "runtime": {
+            **runtime_info,
+            "peak_cuda_memory_bytes": (
+                int(torch.cuda.max_memory_allocated(device))
+                if device.type == "cuda" else None
+            ),
+        },
         "training_examples": len(train), "validation_examples": len(validation),
         "test_examples": len(test), "held_out_rule_examples": len(heldout),
         "sequence_length": int(train.tokens.shape[1]),
@@ -491,4 +521,7 @@ def train_contextual(config_path, data_dir):
         "test_splits_used_for_selection": False,
     }, indent=2), encoding="utf-8")
     (output / "test_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    with (output / "metrics.jsonl").open("w", encoding="utf-8") as metrics_file:
+        for metric_row in history:
+            metrics_file.write(json.dumps(metric_row, sort_keys=True) + "\\n")
     return report
