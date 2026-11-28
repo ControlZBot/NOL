@@ -668,6 +668,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     accumulation = int(training.get("grad_accum", 1))
     max_steps = int(training["max_steps"])
     grad_clip = float(training.get("grad_clip", 1.0))
+    gradient_clip_mode = str(training.get("gradient_clip_mode", "global"))
     learning_rate = float(optimizer_config["lr"])
     lr_schedule = str(training.get("lr_schedule", "constant"))
     min_lr_ratio = float(training.get("min_lr_ratio", 0.1))
@@ -684,6 +685,12 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     )
     if not math.isfinite(grad_clip) or grad_clip <= 0:
         raise ValueError("grad_clip must be finite and positive")
+    if gradient_clip_mode not in {"global", "adaptive"}:
+        raise ValueError("gradient_clip_mode must be 'global' or 'adaptive'")
+    if gradient_clip_mode == "adaptive":
+        clip_eps = float(training.get("gradient_clip_eps", 1.0e-3))
+        if not math.isfinite(clip_eps) or clip_eps <= 0:
+            raise ValueError("gradient_clip_eps must be finite and positive")
     if not math.isfinite(learning_rate) or learning_rate <= 0:
         raise ValueError("optimizer learning rate must be finite and positive")
     loader = DataLoader(train_data, batch_size=batch_size, sampler=sampler, num_workers=0)
@@ -721,9 +728,10 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         "optimizer": optimizer_config,
         "training": {k: training.get(k) for k in (
             "batch_size", "grad_accum", "warmup_steps", "max_steps",
-            "amp", "grad_clip", "lr_schedule", "min_lr_ratio",
-            "gradient_log_every", "full_eval_every",
-            "curriculum",
+            "amp", "grad_clip", "gradient_clip_mode",
+            "gradient_clip_eps", "gradient_clip_skip_1d",
+            "lr_schedule", "min_lr_ratio", "gradient_log_every",
+            "full_eval_every", "curriculum",
         )},
         "seed": seed,
     }
