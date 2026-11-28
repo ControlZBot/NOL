@@ -34,6 +34,7 @@ training:
   gradient_log_every: 50
   max_steps: 6000
   eval_every: 200
+  full_eval_every: 600
   save_every: 1500
   grad_clip: 1.0
   num_workers: 0

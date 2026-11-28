@@ -63,7 +63,8 @@ The objective pushes probability away from forbidden bytes. It does not choose a
 | Approximate passes over 1,152 training examples | 41.67 |
 | Gradient clipping | 1.0, held fixed |
 | Precision | FP32, AMP disabled |
-| Evaluation interval | 200 steps |
+| Validation / checkpoint-selection interval | 200 steps |
+| Full train/ID/held-out diagnostic interval | 600 steps |
 | Periodic optimizer checkpoints | 1,500 steps |
 
 Gradient clipping stays at 1.0 in this run to avoid confounding the data-diversity experiment. The trainer records whether each step was clipped and an estimated global clip scale. A separate controlled clipping ablation can follow after the generalization result is known.
@@ -72,7 +73,7 @@ Uniform epoch-shuffled sampling remains unchanged. Zero-gradient batches are cou
 
 ## Evaluation and checkpoint selection
 
-The trainer reports overall top-1 legal rate, legal-state probability mass, forbidden-set mass, out-of-alphabet mass, entropy, output-class diversity, per-rule accuracy and mass, macro-average rule accuracy, worst-rule accuracy, across-rule standard deviation, ten-bin confidence calibration, expected calibration error (ECE), and Brier score.
+Validation is measured every 200 steps for checkpoint selection. Full train, in-distribution test, and held-out-rule diagnostics run every 600 steps to keep expanded evaluation cost bounded. The trainer reports overall top-1 legal rate, legal-state probability mass, forbidden-set mass, out-of-alphabet mass, entropy, output-class diversity, per-rule accuracy and mass, macro-average rule accuracy, worst-rule accuracy, across-rule standard deviation, ten-bin confidence calibration, expected calibration error (ECE), and Brier score.
 
 The legacy top1_confidence_accuracy_gap field remains for compatibility, but is explicitly documented as mean per-example absolute confidence/correctness error. It is not ECE.
 

@@ -618,7 +618,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         "training": {k: training.get(k) for k in (
             "batch_size", "grad_accum", "warmup_steps", "max_steps",
             "amp", "grad_clip", "lr_schedule", "min_lr_ratio",
-            "gradient_log_every",
+            "gradient_log_every", "full_eval_every",
         )},
         "seed": seed,
     }
@@ -647,6 +647,9 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     accumulation = int(training.get("grad_accum", 1))
     warmup = max(0, int(training.get("warmup_steps", 0)))
     eval_every = int(training.get("eval_every", 0))
+    full_eval_every = int(training.get("full_eval_every", eval_every))
+    if eval_every < 0 or full_eval_every < 0:
+        raise ValueError("evaluation intervals must be non-negative")
     starting_metrics = {
         "train": evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
         "validation": evaluate_procedural(model, validation, batch_size, device, mass_budget=mass_budget, objective_name=objective_name),
@@ -655,10 +658,13 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     }
     best_validation_checkpoint_path = output_dir / "checkpoint_best_validation.pt"
     best_validation_record_path = output_dir / "best_validation.json"
+    data_contract_sha256 = hashlib.sha256(
+        json.dumps(data_contract, sort_keys=True).encode("utf-8")
+    ).hexdigest()
     best_validation_record = None
     if resume and best_validation_record_path.exists() and best_validation_checkpoint_path.exists():
         candidate = json.loads(best_validation_record_path.read_text(encoding="utf-8"))
-        if int(candidate.get("step", -1)) < start_step:
+        if candidate.get("data_contract_sha256") == data_contract_sha256:
             best_validation_record = candidate
     if best_validation_record is None:
         best_validation_record = {
@@ -667,6 +673,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
             "validation_loss": float(
                 starting_metrics["validation"]["mean_negative_set_loss"]
             ),
+            "data_contract_sha256": data_contract_sha256,
             "source": "initial_or_resume_state",
         }
         temporary_best_path = best_validation_checkpoint_path.with_suffix(".pt.tmp")
@@ -870,7 +877,6 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 "objective": f"strict_negative_{objective_name}",
             }
             if eval_every > 0 and (step + 1) % eval_every == 0:
-                row["train"] = evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget, objective_name=objective_name)
                 validation_metrics = evaluate_procedural(
                     model, validation, batch_size, device,
                     mass_budget=mass_budget, objective_name=objective_name,
@@ -883,6 +889,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                         "selection_metric": "validation.mean_negative_set_loss",
                         "step": step,
                         "validation_loss": validation_loss,
+                        "data_contract_sha256": data_contract_sha256,
                         "source": "validation_only",
                     }
                     temporary_best_path = best_validation_checkpoint_path.with_suffix(".pt.tmp")
@@ -894,8 +901,13 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                     best_validation_record_path.write_text(
                         json.dumps(best_validation_record, indent=2), encoding="utf-8"
                     )
-                # Both test splits are evaluation-only: never used for gradients,
-                # optimizer control, or checkpoint selection.
+            # Full train/test diagnostics are less frequent than validation so
+            # expanded held-out evaluation does not dominate the GPU time budget.
+            if full_eval_every > 0 and (step + 1) % full_eval_every == 0:
+                row["train"] = evaluate_procedural(
+                    model, train_data, batch_size, device,
+                    mass_budget=mass_budget, objective_name=objective_name,
+                )
                 row["test_in_distribution"] = evaluate_procedural(
                     model, test, batch_size, device,
                     mass_budget=mass_budget, objective_name=objective_name,
@@ -963,6 +975,8 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         ),
         "learning_rate_schedule": lr_schedule,
         "minimum_learning_rate_ratio": min_lr_ratio,
+        "validation_evaluation_interval": eval_every,
+        "full_evaluation_interval": full_eval_every,
         "optimizer_update_count": optimizer_update_count,
         "zero_gradient_steps": zero_gradient_steps,
         "gradient_clipped_steps": clipped_steps,

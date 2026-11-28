@@ -123,6 +123,8 @@ def test_procedural_gpu_config_uses_conservative_lr_and_matching_fallback():
     config = yaml.safe_load((ROOT / "configs" / "procedural_gpu.yaml").read_text(encoding="utf-8"))
     assert config["optimizer"]["lr"] == 0.00003
     assert config["training"]["warmup_steps"] == 100
+    assert config["training"]["eval_every"] == 200
+    assert config["training"]["full_eval_every"] == 600
 
     notebook = json.loads((ROOT / "notebooks" / "kaggle_train.ipynb").read_text(encoding="utf-8"))
     code = "\\n".join(
@@ -135,6 +137,7 @@ def test_procedural_gpu_config_uses_conservative_lr_and_matching_fallback():
     fallback = code[fallback_start:fallback_end]
     assert "lr: 0.00003" in fallback
     assert "warmup_steps: 100" in fallback
+    assert "full_eval_every: 600" in fallback
 
 
 
