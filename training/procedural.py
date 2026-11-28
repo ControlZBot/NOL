@@ -371,6 +371,40 @@ def evaluate_procedural(
         "output_entropy_quantiles_nats": quantiles(entropy_values),
     }
 
+def _scheduled_learning_rate(
+    step: int,
+    *,
+    max_steps: int,
+    peak_lr: float,
+    warmup_steps: int = 0,
+    schedule: str = "constant",
+    min_lr_ratio: float = 0.1,
+) -> float:
+    """Linear warmup followed by a constant or cosine-decayed learning rate."""
+    if max_steps < 1 or not 0 <= step < max_steps:
+        raise ValueError("step must be inside the configured training range")
+    if not math.isfinite(float(peak_lr)) or peak_lr <= 0:
+        raise ValueError("peak_lr must be finite and positive")
+    if not 0 <= warmup_steps < max_steps:
+        raise ValueError("warmup_steps must be non-negative and smaller than max_steps")
+    if schedule not in {"constant", "cosine"}:
+        raise ValueError("lr schedule must be 'constant' or 'cosine'")
+    if not math.isfinite(float(min_lr_ratio)) or not 0.0 <= min_lr_ratio <= 1.0:
+        raise ValueError("min_lr_ratio must be finite and between 0 and 1")
+
+    if warmup_steps and step < warmup_steps:
+        return float(peak_lr) * (step + 1) / warmup_steps
+    if schedule == "constant":
+        return float(peak_lr)
+
+    decay_steps = max(1, max_steps - warmup_steps - 1)
+    progress = min(1.0, max(0.0, (step - warmup_steps) / decay_steps))
+    cosine = 0.5 * (1.0 + math.cos(math.pi * progress))
+    return float(peak_lr) * (
+        min_lr_ratio + (1.0 - min_lr_ratio) * cosine
+    )
+
+
 def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str | None = None):
     config = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))
     data_root = Path(data_dir)
@@ -423,8 +457,19 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
     max_steps = int(training["max_steps"])
     grad_clip = float(training.get("grad_clip", 1.0))
     learning_rate = float(optimizer_config["lr"])
+    lr_schedule = str(training.get("lr_schedule", "constant"))
+    min_lr_ratio = float(training.get("min_lr_ratio", 0.1))
+    gradient_log_every = int(training.get("gradient_log_every", 25))
     if batch_size < 1 or accumulation < 1 or max_steps < 1:
         raise ValueError("batch_size, grad_accum, and max_steps must be positive")
+    if gradient_log_every < 1:
+        raise ValueError("gradient_log_every must be positive")
+    # Validate the schedule once before allocating a long-running GPU job.
+    _scheduled_learning_rate(
+        0, max_steps=max_steps, peak_lr=learning_rate,
+        warmup_steps=int(training.get("warmup_steps", 0)),
+        schedule=lr_schedule, min_lr_ratio=min_lr_ratio,
+    )
     if not math.isfinite(grad_clip) or grad_clip <= 0:
         raise ValueError("grad_clip must be finite and positive")
     if not math.isfinite(learning_rate) or learning_rate <= 0:
@@ -467,7 +512,11 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         "model": config["model"],
         "objective": objective,
         "optimizer": optimizer_config,
-        "training": {k: training.get(k) for k in ("batch_size", "grad_accum", "warmup_steps", "max_steps", "amp", "grad_clip")},
+        "training": {k: training.get(k) for k in (
+            "batch_size", "grad_accum", "warmup_steps", "max_steps",
+            "amp", "grad_clip", "lr_schedule", "min_lr_ratio",
+            "gradient_log_every",
+        )},
         "seed": seed,
     }
     start_step = 0
@@ -512,9 +561,11 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 except StopIteration:
                     iterator = create_iterator_preserving_rng(loader)
                     micro_batches.append(next(iterator))
-            lr = learning_rate
-            if warmup:
-                lr *= min(1.0, (step + 1) / warmup)
+            lr = _scheduled_learning_rate(
+                step, max_steps=max_steps, peak_lr=learning_rate,
+                warmup_steps=warmup, schedule=lr_schedule,
+                min_lr_ratio=min_lr_ratio,
+            )
             for group in optimizer.param_groups:
                 group["lr"] = lr
             optimizer.zero_grad(set_to_none=True)
@@ -522,6 +573,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
             forbidden_masses = []
             maximum_forbidden_masses = []
             active_fractions = []
+            total_examples = sum(int(batch[0].shape[0]) for batch in micro_batches)
             for tokens, ids, mask in micro_batches:
                 tokens, ids, mask = tokens.to(device), ids.to(device), mask.to(device)
                 with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=amp):
@@ -529,14 +581,26 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                     stats = loss_function(
                         logits, ids, mask, mass_budget=mass_budget
                     )
-                    loss = stats.loss / len(micro_batches)
+                    # Weight microbatches by their actual sample count. This
+                    # keeps the final partial batch from receiving the same
+                    # influence as a full batch when accumulation crosses epochs.
+                    sample_weight = tokens.shape[0] / total_examples
+                    loss = stats.loss * sample_weight
                 if not torch.isfinite(loss):
                     raise FloatingPointError(f"non-finite sparse negative loss at step {step}")
                 scaler.scale(loss).backward()
-                losses.append(float(stats.loss.detach()))
-                forbidden_masses.append(float(stats.negative_mass.detach()))
-                maximum_forbidden_masses.append(float(stats.max_negative_mass.detach()))
-                active_fractions.append(float(stats.active_fraction.detach()))
+                losses.append(stats.loss.detach() * sample_weight)
+                forbidden_masses.append(stats.negative_mass.detach() * sample_weight)
+                maximum_forbidden_masses.append(stats.max_negative_mass.detach())
+                active_fractions.append(stats.active_fraction.detach() * sample_weight)
+            # Convert all scalar diagnostics to the host in one synchronization.
+            step_values = torch.stack([
+                torch.stack(losses).sum(),
+                torch.stack(forbidden_masses).sum(),
+                torch.stack(maximum_forbidden_masses).max(),
+                torch.stack(active_fractions).sum(),
+            ]).detach().cpu().tolist()
+            mean_loss_value, mean_forbidden_value, max_forbidden_value, active_fraction_value = step_values
             scaler.unscale_(optimizer)
             # Detect AMP overflow before clipping: clip_grad_norm_ on Inf/NaN
             # gradients can obscure which parameter first became non-finite.
@@ -554,7 +618,10 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                     row = {
                         "step": step,
                         "learning_rate": lr,
-                        "loss": sum(losses) / len(losses),
+                        "loss": mean_loss_value,
+                        "mean_forbidden_mass": mean_forbidden_value,
+                        "max_forbidden_mass": max_forbidden_value,
+                        "active_fraction_over_budget": active_fraction_value,
                         "gradient_norm": None,
                         "gradient_norm_pre_clip": None,
                         "gradient_norm_post_clip": None,
@@ -583,41 +650,46 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                     f"{nonfinite_gradient_names[:12]}"
                 )
             consecutive_amp_overflows = 0
-            # Record where the learning signal is flowing before global clipping.
-            gradient_groups = {
-                "embedding": lambda name: name.startswith("token_embedding."),
-                "local_field": lambda name: ".local_field." in name,
-                "prefix_memory": lambda name: ".memory." in name,
-                "inhibitory_stream": lambda name: ".inhibitory." in name,
-                "unified_constraint_field": lambda name: ".constraint_field." in name,
-                "field_projection": lambda name: ".field_projection." in name or ".field_output." in name,
-                "feed_forward": lambda name: any(part in name for part in (".ff_gate.", ".ff_value.", ".ff_output.")),
-                "normalization": lambda name: "norm." in name,
-            }
-            group_squared_norms = {
-                name: torch.zeros((), device=device, dtype=torch.float32)
-                for name in gradient_groups
-            }
-            for parameter_name, parameter in model.named_parameters():
-                if parameter.grad is None:
-                    continue
-                for group_name, matches in gradient_groups.items():
-                    if matches(parameter_name):
-                        group_squared_norms[group_name] = (
-                            group_squared_norms[group_name]
-                            + parameter.grad.detach().float().square().sum()
-                        )
-            # Synchronize once per group, not once per parameter, to avoid
-            # turning diagnostic logging into hundreds of GPU sync points.
-            group_gradient_norms = {
-                name: float(value.sqrt().cpu())
-                for name, value in group_squared_norms.items()
-            }
+            # Group-wise gradients are useful diagnostics but scanning every
+            # parameter every step slows down a small-batch GPU experiment.
+            # Sample them periodically (including the first and final steps).
+            record_gradient_groups = (
+                step % gradient_log_every == 0 or step + 1 == max_steps
+            )
+            group_gradient_norms = {}
+            if record_gradient_groups:
+                gradient_groups = {
+                    "embedding": lambda name: name.startswith("token_embedding."),
+                    "local_field": lambda name: ".local_field." in name,
+                    "prefix_memory": lambda name: ".memory." in name,
+                    "inhibitory_stream": lambda name: ".inhibitory." in name,
+                    "unified_constraint_field": lambda name: ".constraint_field." in name,
+                    "field_projection": lambda name: ".field_projection." in name or ".field_output." in name,
+                    "feed_forward": lambda name: any(part in name for part in (".ff_gate.", ".ff_value.", ".ff_output.")),
+                    "normalization": lambda name: "norm." in name,
+                }
+                group_squared_norms = {
+                    name: torch.zeros((), device=device, dtype=torch.float32)
+                    for name in gradient_groups
+                }
+                for parameter_name, parameter in model.named_parameters():
+                    if parameter.grad is None:
+                        continue
+                    for group_name, matches in gradient_groups.items():
+                        if matches(parameter_name):
+                            group_squared_norms[group_name] = (
+                                group_squared_norms[group_name]
+                                + parameter.grad.detach().float().square().sum()
+                            )
+                group_names = list(gradient_groups)
+                group_values = torch.stack([
+                    group_squared_norms[name].sqrt() for name in group_names
+                ]).detach().cpu().tolist()
+                group_gradient_norms = dict(zip(group_names, group_values))
             grad_norm = torch.nn.utils.clip_grad_norm_(
                 model.parameters(), grad_clip
             )
             grad_norm_value = float(grad_norm)
-            mean_loss_value = sum(losses) / len(losses)
             if not math.isfinite(grad_norm_value):
                 optimizer.zero_grad(set_to_none=True)
                 raise FloatingPointError(
@@ -650,9 +722,10 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 "gradient_norm_pre_clip": grad_norm_value,
                 "gradient_norm_post_clip": min(grad_norm_value, grad_clip),
                 "gradient_group_norms": group_gradient_norms,
-                "mean_forbidden_mass": sum(forbidden_masses) / len(forbidden_masses),
-                "max_forbidden_mass": max(maximum_forbidden_masses),
-                "active_fraction_over_budget": sum(active_fractions) / len(active_fractions),
+                "mean_forbidden_mass": mean_forbidden_value,
+                "max_forbidden_mass": max_forbidden_value,
+                "active_fraction_over_budget": active_fraction_value,
+                "gradient_diagnostics_recorded": record_gradient_groups,
                 "amp_scale": scaler_scale_after,
                 "optimizer_update_applied": update_applied,
                 "device": str(device),
