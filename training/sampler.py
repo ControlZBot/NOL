@@ -222,6 +222,8 @@ class BalancedConstraintCurriculumSampler(StatefulRandomSampler):
             raise ValueError("curriculum group count differs from checkpoint")
         if int(state.get("curriculum_group_size", len(next(iter(self.groups.values()))))) != len(next(iter(self.groups.values()))):
             raise ValueError("curriculum group size differs from checkpoint")
+        progress = min(1.0, max(0.0, float(state.get("curriculum_progress", 0.0))))
+        self.progress = progress
         order = state.get("order")
         cursor = int(state.get("cursor", 0))
         if order is not None:
@@ -231,6 +233,5 @@ class BalancedConstraintCurriculumSampler(StatefulRandomSampler):
                 raise ValueError("curriculum sampler index is out of range")
         if not 0 <= cursor <= (len(order) if order is not None else 0):
             raise ValueError("curriculum sampler cursor is out of range")
-        self.progress = min(1.0, max(0.0, float(state.get("curriculum_progress", 0.0))))
         self.order = order
         self.cursor = cursor

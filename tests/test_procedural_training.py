@@ -473,6 +473,9 @@ def test_balanced_constraint_curriculum_preserves_rule_balance_and_expands(tmp_p
     assert len(first) == 3
     assert {groups[index] for index in first} == {"a", "b", "c"}
     assert all(difficulty[index] == 1 for index in first)
+    sampler.set_progress(0.5)
+    middle = list(iter(sampler))
+    assert len(middle) == 9
     state = sampler.state_dict()
     restored = BalancedConstraintCurriculumSampler(
         Rows(), difficulty, groups,
@@ -481,10 +484,6 @@ def test_balanced_constraint_curriculum_preserves_rule_balance_and_expands(tmp_p
     )
     restored.load_state_dict(state)
     assert restored.state_dict() == state
-
-    sampler.set_progress(0.5)
-    middle = list(iter(sampler))
-    assert len(middle) == 9
     assert {groups[index] for index in middle} == {"a", "b", "c"}
     assert all(sum(groups[index] == group for index in middle) == 3 for group in "abc")
 
