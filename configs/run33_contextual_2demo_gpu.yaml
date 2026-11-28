@@ -27,5 +27,8 @@ training:
   batch_size: 4
   max_steps: 6000
   eval_every: 200
+  warmup_steps: 100
+  lr_schedule: cosine
+  min_lr_ratio: 0.15
   grad_clip: 1.0
   output_dir: runs/nol_run33_contextual_2demo_gpu

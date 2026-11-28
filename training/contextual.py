@@ -13,6 +13,7 @@ from torch.utils.data import Dataset, DataLoader
 from architecture.model import ModelConfig, NOLFieldNetwork
 from data.procedural_constraints import TransitionRules, shortest_path_next_states, verify_path
 from objectives.procedural import compute_procedural_objective
+from training.procedural import _scheduled_learning_rate
 
 
 class ContextualNegativeDataset(Dataset):
@@ -272,6 +273,10 @@ def train_contextual(config_path, data_dir):
         weight_decay=float(config["optimizer"].get("weight_decay", 0.001)),
     )
     max_steps = int(training["max_steps"])
+    peak_lr = float(config["optimizer"]["lr"])
+    warmup_steps = int(training.get("warmup_steps", 0))
+    lr_schedule = str(training.get("lr_schedule", "constant"))
+    min_lr_ratio = float(training.get("min_lr_ratio", 0.15))
     output = Path(training.get("output_dir", "runs/run33_contextual"))
     output.mkdir(parents=True, exist_ok=True)
     history = []
@@ -298,6 +303,13 @@ def train_contextual(config_path, data_dir):
             tokens, ids, mask = next(iterator)
         tokens, ids, mask = tokens.to(device), ids.to(device), mask.to(device)
         model.train()
+        lr = _scheduled_learning_rate(
+            step, max_steps=max_steps, peak_lr=peak_lr,
+            warmup_steps=warmup_steps, schedule=lr_schedule,
+            min_lr_ratio=min_lr_ratio,
+        )
+        for group in optimizer.param_groups:
+            group["lr"] = lr
         optimizer.zero_grad(set_to_none=True)
         logits = model(tokens)
         stats = compute_procedural_objective(logits, ids, mask, objective)
@@ -315,7 +327,7 @@ def train_contextual(config_path, data_dir):
         # optimizer momentum; no update is applied without negative gradient.
         if update_applied:
             optimizer.step()
-        row = {"step": step, "train_loss": float(stats.loss.detach().cpu()),
+        row = {"step": step, "learning_rate": lr, "train_loss": float(stats.loss.detach().cpu()),
                "train_forbidden_mass": float(stats.negative_mass.cpu()),
                "gradient_norm_pre_clip": gradient_norm_value,
                "gradient_was_clipped": gradient_norm_value > float(training.get("grad_clip", 1.0)),
@@ -358,6 +370,14 @@ def train_contextual(config_path, data_dir):
             "nominal_example_presentations": max_steps * batch_size,
             "approximate_dataset_passes": max_steps * batch_size / max(1, len(train)),
             "nominal_token_presentations": max_steps * batch_size * int(train.tokens.shape[1]),
+            "peak_learning_rate": peak_lr,
+            "final_learning_rate": _scheduled_learning_rate(
+                max_steps - 1, max_steps=max_steps, peak_lr=peak_lr,
+                warmup_steps=warmup_steps, schedule=lr_schedule,
+                min_lr_ratio=min_lr_ratio,
+            ),
+            "learning_rate_schedule": lr_schedule,
+            "warmup_steps": warmup_steps,
             "selection_metric": "validation.negative_set_loss",
         },
         "model": model.architecture_report(),

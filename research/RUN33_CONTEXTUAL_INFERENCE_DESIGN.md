@@ -114,3 +114,8 @@ optimizer steps respectively, all at batch size four. With sequence lengths
 within roughly 11% across profiles. These are token-budget matched, not
 optimizer-step matched; reports include steps, dataset passes, and nominal
 token presentations so results can be interpreted correctly.
+
+
+The GPU profiles also use the Run #32 learning-rate policy: 100-step linear
+warmup followed by cosine decay to 15% of peak LR. The contextual trainer logs
+the learning rate per step and reports the final scheduled value.

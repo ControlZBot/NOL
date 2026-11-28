@@ -46,6 +46,7 @@ def test_contextual_negative_only_training_smoke(tmp_path):
     )
     assert report["optimizer_update_count"] + report["zero_gradient_steps"] == 2
     assert report["training_plan"]["nominal_token_presentations"] == 2 * 4 * 103
+    assert report["training_plan"]["learning_rate_schedule"] == "constant"
     assert report["checkpoint_selection"]["metric"] == "validation.negative_set_loss"
     assert report["checkpoint_selection"]["test_splits_used_for_selection"] is False
     assert (tmp_path / "run" / "checkpoint_final.pt").exists()
