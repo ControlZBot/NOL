@@ -172,7 +172,7 @@ class BalancedConstraintCurriculumSampler(StatefulRandomSampler):
     def _eligible_count(self):
         group_size = len(next(iter(self.groups.values())))
         fraction = self.initial_fraction + (1.0 - self.initial_fraction) * self.progress
-        return max(1, min(group_size, int(round(group_size * fraction))))
+        return max(1, min(group_size, int(group_size * fraction + 0.5)))
 
     def set_progress(self, progress):
         progress = min(1.0, max(0.0, float(progress)))
