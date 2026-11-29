@@ -333,17 +333,14 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
         )
     xm.rendezvous("nol-language-tpu-preflight-complete")
 
-    def evaluate_all(full=False):
-        if full:
-            en_data = english_validation
-            lg_data = logic_validation
-        else:
-            en_count = min(len(english_validation), eval_sample_limit)
-            lg_count = min(len(logic_validation), eval_sample_limit)
-            en_indices = np.linspace(0, len(english_validation) - 1, en_count, dtype=np.int64).tolist()
-            lg_indices = np.linspace(0, len(logic_validation) - 1, lg_count, dtype=np.int64).tolist()
-            en_data = torch.utils.data.Subset(english_validation, en_indices)
-            lg_data = torch.utils.data.Subset(logic_validation, lg_indices)
+    def bounded_eval_subset(dataset):
+        count = min(len(dataset), eval_sample_limit)
+        indices = np.linspace(0, len(dataset) - 1, count, dtype=np.int64).tolist()
+        return torch.utils.data.Subset(dataset, indices)
+
+    def evaluate_all():
+        en_data = bounded_eval_subset(english_validation)
+        lg_data = bounded_eval_subset(logic_validation)
         en = evaluate_language_dataset(model, en_data, eval_batch_size, device, objective)
         lg = evaluate_language_dataset(model, lg_data, eval_batch_size, device, objective)
         score = 0.95 * en["mean_forbidden_mass"] + 0.05 * lg["mean_forbidden_mass"]
@@ -521,11 +518,11 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
         final_metrics = None
         if rank == 0:
             final_metrics = {
-                "english_validation": evaluate_language_dataset(model, english_validation, eval_batch_size, device, objective),
-                "english_test": evaluate_language_dataset(model, english_test, eval_batch_size, device, objective),
-                "logic_validation": evaluate_language_dataset(model, logic_validation, eval_batch_size, device, objective),
-                "logic_test": evaluate_language_dataset(model, logic_test, eval_batch_size, device, objective),
-                "logic_held_out_rules": evaluate_language_dataset(model, logic_held_out, eval_batch_size, device, objective),
+                "english_validation": evaluate_language_dataset(model, bounded_eval_subset(english_validation), eval_batch_size, device, objective),
+                "english_test": evaluate_language_dataset(model, bounded_eval_subset(english_test), eval_batch_size, device, objective),
+                "logic_validation": evaluate_language_dataset(model, bounded_eval_subset(logic_validation), eval_batch_size, device, objective),
+                "logic_test": evaluate_language_dataset(model, bounded_eval_subset(logic_test), eval_batch_size, device, objective),
+                "logic_held_out_rules": evaluate_language_dataset(model, bounded_eval_subset(logic_held_out), eval_batch_size, device, objective),
             }
             best_state = torch.load(
                 output_dir / "checkpoint_best_validation.pt",
