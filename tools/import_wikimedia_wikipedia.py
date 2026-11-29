@@ -13,7 +13,7 @@ import json
 import re
 from datetime import date
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 DATASET = "wikimedia/wikipedia"
 CONFIG = "20231101.en"
@@ -27,8 +27,11 @@ def article_identity(title: str, url: str) -> tuple[str, str, str]:
     if not title:
         raise ValueError("Wikipedia article title is empty")
     url = str(url).strip()
-    if not url.startswith("https://") or "wikipedia.org/wiki/" not in url:
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not parsed.hostname or not parsed.hostname.endswith("wikipedia.org") or not parsed.path.startswith("/wiki/"):
         url = "https://en.wikipedia.org/wiki/" + quote(title.replace(" ", "_"), safe="()_")
+    digest = hashlib.sha256(title.casefold().encode("utf-8")).hexdigest()
+    return title, url, digest
     digest = hashlib.sha256(title.casefold().encode("utf-8")).hexdigest()
     return title, url, digest
 
@@ -114,7 +117,8 @@ def import_wikimedia_english(output_dir: str | Path, *, target_bytes: int = 1_07
         if item is None:
             continue
         payload, title, url, digest = item
-        content_digest = hashlib.sha256(payload).hexdigest()
+        body_bytes = payload.split(b"\n", 1)[1].strip()
+        content_digest = hashlib.sha256(body_bytes).hexdigest()
         if digest in seen_titles or content_digest in seen_content:
             continue
         seen_titles.add(digest)
