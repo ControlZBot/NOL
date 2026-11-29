@@ -40,7 +40,8 @@ def _cpu_tree(value):
 
 
 def _checkpoint(path, model, optimizer, step, epoch, batch_offset,
-                 config, seed, contract_hash, xm, final=False):
+                 config, seed, contract_hash, xm, best_validation_score,
+                 elapsed_seconds, final=False):
     xm.rendezvous(f"nol-language-checkpoint-before-{step}")
     if xm.is_master_ordinal(local=False):
         path = Path(path)
@@ -52,6 +53,8 @@ def _checkpoint(path, model, optimizer, step, epoch, batch_offset,
             "batch_offset": int(batch_offset),
             "config": config, "seed": int(seed),
             "data_contract_sha256": contract_hash,
+            "best_validation_score": float(best_validation_score),
+            "elapsed_seconds": float(elapsed_seconds),
             "backend": "torch_xla_pjrt_replicated_data_parallel",
             "world_size": 8,
             "torch_rng_state": torch.get_rng_state(),
@@ -145,6 +148,8 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
 
     optimizer = _build_procedural_optimizer(model, optimizer_config)
     start_step, epoch, batch_offset = 0, 0, 0
+    best_validation_score = float("inf")
+    prior_elapsed_seconds = 0.0
     if resume_path:
         state = torch.load(resume_path, map_location="cpu", weights_only=False)
         if state.get("data_contract_sha256") != contract_hash:
@@ -154,6 +159,10 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
         start_step = int(state["step"]) + 1
         epoch = int(state["epoch"])
         batch_offset = int(state["batch_offset"])
+        best_validation_score = float(state.get("best_validation_score", float("inf")))
+        prior_elapsed_seconds = float(state.get("elapsed_seconds", 0.0))
+        if not math.isfinite(prior_elapsed_seconds) or prior_elapsed_seconds < 0:
+            raise ValueError("resume checkpoint contains invalid elapsed_seconds")
         if state.get("torch_rng_state") is not None:
             torch.set_rng_state(state["torch_rng_state"])
         if state.get("numpy_rng_state") is not None:
@@ -184,6 +193,10 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
     iterator = make_iterator(epoch, batch_offset)
     step = start_step
     started = time.monotonic()
+
+    def elapsed_total():
+        return prior_elapsed_seconds + max(0.0, time.monotonic() - started)
+
     precision = str(training.get("precision", "bf16")).lower()
     if precision not in {"bf16", "fp32"}:
         raise ValueError("precision must be bf16 or fp32")
@@ -196,7 +209,6 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
     peak_lr = float(optimizer_config["lr"])
     schedule = str(training.get("lr_schedule", "cosine"))
     min_lr_ratio = float(training.get("min_lr_ratio", 0.15))
-    best_validation_score = float("inf")
     stop_reason = "max_steps_reached"
     log = metrics_path.open("a", encoding="utf-8") if rank == 0 else None
 
@@ -269,12 +281,17 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
 
     try:
         if rank == 0:
-            initial_en, initial_logic, best_validation_score = evaluate_all()
-            torch.save(_cpu_tree(model.state_dict()), output_dir / "checkpoint_best_validation.pt")
-            (output_dir / "best_validation.json").write_text(json.dumps({
-                "step": start_step - 1, "selection_metric": "0.95*english_forbidden_mass+0.05*logic_forbidden_mass",
-                "score": best_validation_score, "english": initial_en, "logic": initial_logic,
-            }, indent=2), encoding="utf-8")
+            initial_en, initial_logic, initial_score = evaluate_all()
+            best_path = output_dir / "checkpoint_best_validation.pt"
+            if start_step == 0 or not best_path.is_file() or initial_score < best_validation_score:
+                best_validation_score = initial_score
+                torch.save(_cpu_tree(model.state_dict()), best_path)
+                (output_dir / "best_validation.json").write_text(json.dumps({
+                    "step": start_step - 1,
+                    "selection_metric": "0.95*english_forbidden_mass+0.05*logic_forbidden_mass",
+                    "score": best_validation_score, "english": initial_en, "logic": initial_logic,
+                    "source": "initial_or_resumed_validation_only",
+                }, indent=2), encoding="utf-8")
         xm.rendezvous("nol-language-initial-validation")
 
         while step < max_steps:
@@ -384,10 +401,11 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
                 _checkpoint(
                     output_dir / "checkpoint_latest.pt", model, optimizer,
                     step - 1, epoch, batch_offset, config, seed, contract_hash, xm,
+                    best_validation_score, elapsed_total(),
                 )
 
             if step % 50 == 0:
-                local_stop = (time.monotonic() - started) >= wallclock_seconds
+                local_stop = elapsed_total() >= wallclock_seconds
                 stop = xm.mesh_reduce(
                     f"nol-language-wallclock-{step}", int(local_stop),
                     lambda values: max(values),
@@ -399,7 +417,7 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
         _checkpoint(
             output_dir / "checkpoint_latest.pt", model, optimizer,
             step - 1, epoch, batch_offset, config, seed, contract_hash, xm,
-            final=True,
+            best_validation_score, elapsed_total(), final=True,
         )
         xm.rendezvous("nol-language-final-eval-before")
         final_metrics = None
@@ -411,10 +429,22 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
                 "logic_test": evaluate_language_dataset(model, logic_test, eval_batch_size, device, objective),
                 "logic_held_out_rules": evaluate_language_dataset(model, logic_held_out, eval_batch_size, device, objective),
             }
+            best_state = torch.load(
+                output_dir / "checkpoint_best_validation.pt",
+                map_location="cpu", weights_only=True,
+            )
+            model.load_state_dict(best_state, strict=True)
+            best_checkpoint_metrics = {
+                "english_validation": evaluate_language_dataset(model, english_validation, eval_batch_size, device, objective),
+                "english_test": evaluate_language_dataset(model, english_test, eval_batch_size, device, objective),
+                "logic_validation": evaluate_language_dataset(model, logic_validation, eval_batch_size, device, objective),
+                "logic_test": evaluate_language_dataset(model, logic_test, eval_batch_size, device, objective),
+                "logic_held_out_rules": evaluate_language_dataset(model, logic_held_out, eval_batch_size, device, objective),
+            }
             report = {
                 "status": "completed", "stop_reason": stop_reason,
                 "steps_completed": step, "world_size": world_size,
-                "elapsed_seconds": time.monotonic() - started,
+                "elapsed_seconds": elapsed_total(),
                 "model_parameters": model.parameter_count(),
                 "precision": precision, "objective": objective,
                 "english_train_examples": len(english_train),
@@ -428,7 +458,8 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
                     step / max(time.monotonic() - started, 1e-9)
                 ) * wallclock_seconds,
                 "approximate_mixture_passes": (step * batch_size * accumulation * world_size) / len(train_data),
-                "data_contract_sha256": contract_hash, "metrics": final_metrics,
+                "data_contract_sha256": contract_hash,
+                "metrics": {"final_checkpoint": final_metrics, "best_validation_checkpoint": best_checkpoint_metrics},
                 "preflight": preflight_report,
                 "limitations": [
                     "English objective constrains lexicon spelling and word boundaries, not complete syntax or semantics",
