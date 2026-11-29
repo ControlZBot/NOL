@@ -75,13 +75,16 @@ def indexed_negative_set_mass_loss(
         raise TypeError("negative_positions must have dtype torch.bool")
     targets = negative_targets.to(device=logits.device, dtype=torch.long)
     positions = negative_positions.to(device=logits.device)
-    if positions.any():
-        selected_targets = targets[positions]
-        if bool(((selected_targets < 0) | (selected_targets >= logits.shape[-1])).any()):
-            raise ValueError("a marked negative target is outside the output vocabulary")
-    class_mask = torch.zeros_like(logits, dtype=torch.bool)
-    if positions.any():
-        class_mask[positions] = F.one_hot(targets[positions], num_classes=logits.shape[-1]).bool()
+    if logits.device.type != "xla" and bool(
+        (((targets < 0) | (targets >= logits.shape[-1])) & positions).any()
+    ):
+        raise ValueError("a marked negative target is outside the output vocabulary")
+    class_counts = torch.zeros_like(logits, dtype=torch.int32)
+    class_counts.scatter_add_(
+        dim=-1, index=targets.clamp(0, logits.shape[-1] - 1).unsqueeze(-1),
+        src=positions.to(torch.int32).unsqueeze(-1),
+    )
+    class_mask = class_counts > 0
     return negative_set_mass_loss(logits, class_mask, mass_budget=mass_budget)
 
 
@@ -196,12 +199,14 @@ def sparse_negative_set_log_odds_loss(
         raise TypeError("negative_id_mask must be boolean")
     ids = negative_class_ids.to(device=logits.device, dtype=torch.long)
     mask = negative_id_mask.to(device=logits.device)
-    if bool(mask.any()) and bool(((ids[mask] < 0) | (ids[mask] >= logits.shape[-1])).any()):
+    if logits.device.type != "xla" and bool(
+        (((ids < 0) | (ids >= logits.shape[-1])) & mask).any()
+    ):
         raise ValueError("a marked negative class ID is outside the output vocabulary")
-    class_mask = torch.zeros_like(logits, dtype=torch.bool)
-    if bool(mask.any()):
-        batch, time, _ = ids.shape
-        rows = torch.arange(batch, device=logits.device)[:, None, None].expand_as(ids)
-        cols = torch.arange(time, device=logits.device)[None, :, None].expand_as(ids)
-        class_mask[rows[mask], cols[mask], ids[mask]] = True
+    class_counts = torch.zeros_like(logits, dtype=torch.int32)
+    class_counts.scatter_add_(
+        dim=-1, index=ids.clamp(0, logits.shape[-1] - 1),
+        src=mask.to(torch.int32),
+    )
+    class_mask = class_counts > 0
     return negative_set_log_odds_loss(logits, class_mask, mass_budget=mass_budget)
