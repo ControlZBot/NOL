@@ -13,7 +13,7 @@ import yaml
 from torch.utils.data import Dataset, DataLoader
 
 from architecture.model import ModelConfig, NOLFieldNetwork
-from data.procedural_constraints import TransitionRules, verify_negative_labels, shortest_path_next_states
+from data.procedural_constraints import SYMBOLS, TransitionRules, verify_negative_labels, shortest_path_next_states
 from data.audit import sha256_file
 from objectives.procedural import compute_procedural_objective
 from training.amp import make_grad_scaler
@@ -113,34 +113,35 @@ class ProceduralNegativeDataset(Dataset):
             expected_prefix = (
                 f"N={rules.state_count:02d};D={step_a:02d},{step_b:02d};"
                 f"E={even_step if even_step is not None else -1:02d};"
-                f"S={chr(ord('A') + source_state)};G="
+                f"S={SYMBOLS[source_state]};G="
             )
+            state_symbol_to_index = {ord(symbol): state for state, symbol in enumerate(SYMBOLS[:rules.state_count])}
             expected_prefix_bytes = expected_prefix.encode("utf-8")
             if not context.startswith(expected_prefix_bytes) or not context.endswith(b";"):
                 raise ValueError(f"procedural context does not encode its declared rule/source in {split} row {index}")
             goal_symbol = context[len(expected_prefix_bytes):-1]
             if (
                 len(goal_symbol) != 1
-                or not ord("A") <= goal_symbol[0] < ord("A") + rules.state_count
-                or goal_symbol[0] - ord("A") == source_state
+                or goal_symbol[0] not in state_symbol_to_index
+                or state_symbol_to_index.get(goal_symbol[0]) == source_state
             ):
                 raise ValueError(f"procedural context goal is outside the task alphabet in {split} row {index}")
-            goal_state = goal_symbol[0] - ord("A")
+            goal_state = state_symbol_to_index[goal_symbol[0]]
             raw_goal_state = record.get("goal_state")
             if isinstance(raw_goal_state, bool) or raw_goal_state != goal_state:
                 raise ValueError(f"procedural goal metadata/context mismatch in {split} row {index}")
             legal_states = shortest_path_next_states(rules, source_state, goal_state)
             if not legal_states:
                 raise ValueError(f"procedural task has no shortest-path successor in {split} row {index}")
-            legal_class_ids = tuple(ord("A") + state for state in legal_states)
+            legal_class_ids = tuple(ord(SYMBOLS[state]) for state in legal_states)
             expected_forbidden_ids = sorted(set(range(256)) - set(legal_class_ids))
             if actual != expected_forbidden_ids:
                 raise ValueError(
                     f"procedural forbidden set is incomplete or goal-invalid in {split} row {index}"
                 )
             forbidden_states = [
-                value - ord("A") for value in actual
-                if ord("A") <= value < ord("A") + rules.state_count
+                state_symbol_to_index[value] for value in actual
+                if value in state_symbol_to_index
             ]
             expected_forbidden_states = [
                 state for state in range(rules.state_count) if state not in legal_states
@@ -167,7 +168,7 @@ class ProceduralNegativeDataset(Dataset):
             self.rule_step_values_by_sample.append(tuple(rules.step_sizes))
             self.legal_class_ids.append(legal_class_ids)
             self.state_alphabet_ids.append(tuple(
-                ord("A") + state for state in range(rules.state_count)
+                ord(SYMBOLS[state]) for state in range(rules.state_count)
             ))
 
     def __len__(self):
