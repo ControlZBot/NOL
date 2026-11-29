@@ -530,11 +530,11 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
             )
             model.load_state_dict(best_state, strict=True)
             best_checkpoint_metrics = {
-                "english_validation": evaluate_language_dataset(model, english_validation, eval_batch_size, device, objective),
-                "english_test": evaluate_language_dataset(model, english_test, eval_batch_size, device, objective),
-                "logic_validation": evaluate_language_dataset(model, logic_validation, eval_batch_size, device, objective),
-                "logic_test": evaluate_language_dataset(model, logic_test, eval_batch_size, device, objective),
-                "logic_held_out_rules": evaluate_language_dataset(model, logic_held_out, eval_batch_size, device, objective),
+                "english_validation": evaluate_language_dataset(model, bounded_eval_subset(english_validation), eval_batch_size, device, objective),
+                "english_test": evaluate_language_dataset(model, bounded_eval_subset(english_test), eval_batch_size, device, objective),
+                "logic_validation": evaluate_language_dataset(model, bounded_eval_subset(logic_validation), eval_batch_size, device, objective),
+                "logic_test": evaluate_language_dataset(model, bounded_eval_subset(logic_test), eval_batch_size, device, objective),
+                "logic_held_out_rules": evaluate_language_dataset(model, bounded_eval_subset(logic_held_out), eval_batch_size, device, objective),
             }
             report = {
                 "status": "completed", "stop_reason": stop_reason,
