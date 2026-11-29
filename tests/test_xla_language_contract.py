@@ -16,6 +16,7 @@ def test_language_trainer_and_data_modules_compile_without_eager_xla_import():
         "tools/import_wikitext103.py",
         "tools/import_gutenberg_corpus.py",
         "tools/import_wikimedia_wikipedia.py",
+        "tools/import_wikimedia_wikipedia.py",
     ):
         source = (ROOT / relative).read_text(encoding="utf-8")
         compile(source, relative, "exec")
@@ -71,6 +72,7 @@ def test_language_and_corpus_preparation_notebooks_compile():
     for relative in (
         "notebooks/kaggle_english_logic_tpu_v5e8.ipynb",
         "notebooks/prepare_wikitext103_corpus.ipynb",
+        "notebooks/prepare_wikimedia_english_corpus.ipynb",
         "notebooks/prepare_wikimedia_english_corpus.ipynb",
     ):
         notebook = json.loads((ROOT / relative).read_text(encoding="utf-8"))
