@@ -32,7 +32,7 @@ training:
   lr_schedule: cosine
   min_lr_ratio: 0.15
   max_steps: 1000000         # hard upper bound; wall-clock budget stops earlier
-  wallclock_seconds: 30000   # 8h20m, leaving time for final checkpoint/export
+  wallclock_seconds: 27000   # 8h20m, leaving time for final checkpoint/export
   save_every: 250
   eval_every: 2000
   full_eval_every: 10000
