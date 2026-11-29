@@ -123,9 +123,12 @@ def test_builder_rejects_article_identity_leakage_across_shards(tmp_path):
     raw_dir, source_manifest = _write_fixture(tmp_path)
     rows = source_manifest.read_text(encoding="utf-8").splitlines()
     # Make the second shard claim the same source article as the first.
-    first_hash = rows[1].split("[")[1].split("]")[0]
-    parts = rows[2].rsplit(",", 1)
-    rows[2] = parts[0] + ",[" + first_hash + "]"
+    first_fields = rows[1].split(",")
+    second_fields = rows[2].split(",")
+    second_fields[12] = first_fields[12]  # same article title
+    second_fields[13] = first_fields[13]  # same original Wikipedia URL
+    second_fields[14] = first_fields[14]  # matching identity hash
+    rows[2] = ",".join(second_fields)
     source_manifest.write_text("\n".join(rows) + "\n", encoding="utf-8")
     with pytest.raises(ValueError, match="article-level leakage"):
         build_dataset(
