@@ -47,26 +47,17 @@ def negative_set_mass_loss(
     log_mass = torch.logsumexp(safe_selected, dim=-1)
     per_position = F.relu(log_mass - math.log(float(mass_budget)))
     per_position = torch.where(has_negative, per_position, torch.zeros_like(per_position))
-    valid = per_position[has_negative]
-
-    if valid.numel() == 0:
-        # Keep the documented unreduced shape even when the batch has no
-        # constrained positions; scalar reductions remain differentiable zeros.
-        loss = per_position if reduction == "none" else logits.sum() * 0.0
-        mass = torch.zeros((), device=logits.device)
-        max_mass = torch.zeros((), device=logits.device)
-        active = torch.zeros((), device=logits.device)
+    valid_count = has_negative.sum().clamp_min(1)
+    if reduction == "mean":
+        loss = (per_position * has_negative).sum() / valid_count
+    elif reduction == "sum":
+        loss = (per_position * has_negative).sum()
     else:
-        if reduction == "mean":
-            loss = valid.mean()
-        elif reduction == "sum":
-            loss = valid.sum()
-        else:
-            loss = per_position
-        masses = log_mass[has_negative].exp()
-        mass = masses.mean()
-        max_mass = masses.max()
-        active = (valid > 0).float().mean()
+        loss = per_position
+    masses = log_mass.exp()
+    mass = (masses * has_negative).sum() / valid_count
+    max_mass = masses.masked_fill(~has_negative, 0.0).max()
+    active = ((per_position > 0) & has_negative).float().sum() / valid_count
     return NegativeSetStats(loss, mass, max_mass, active, has_negative.sum())
 
 
@@ -117,14 +108,16 @@ def sparse_negative_set_mass_loss(
         raise TypeError("negative_id_mask must be boolean")
     ids = negative_class_ids.to(device=logits.device, dtype=torch.long)
     mask = negative_id_mask.to(device=logits.device)
-    if bool(mask.any()) and bool(((ids[mask] < 0) | (ids[mask] >= logits.shape[-1])).any()):
+    if logits.device.type != "xla" and bool(
+        (((ids < 0) | (ids >= logits.shape[-1])) & mask).any()
+    ):
         raise ValueError("a marked negative class ID is outside the output vocabulary")
-    class_mask = torch.zeros_like(logits, dtype=torch.bool)
-    if bool(mask.any()):
-        batch, time, width = logits.shape
-        rows = torch.arange(batch, device=logits.device)[:, None, None].expand_as(ids)
-        cols = torch.arange(time, device=logits.device)[None, :, None].expand_as(ids)
-        class_mask[rows[mask], cols[mask], ids[mask]] = True
+    class_counts = torch.zeros_like(logits, dtype=torch.int32)
+    class_counts.scatter_add_(
+        dim=-1, index=ids.clamp(0, logits.shape[-1] - 1),
+        src=mask.to(torch.int32),
+    )
+    class_mask = class_counts > 0
     return negative_set_mass_loss(logits, class_mask, mass_budget=mass_budget)
 
 def negative_set_log_odds_loss(
@@ -154,7 +147,7 @@ def negative_set_log_odds_loss(
     has_negative = negative_class_mask.any(dim=-1)
     unmarked_mask = ~negative_class_mask
     has_unmarked = unmarked_mask.any(dim=-1)
-    if bool((has_negative & ~has_unmarked).any()):
+    if logits.device.type != "xla" and bool((has_negative & ~has_unmarked).any()):
         raise ValueError("each constrained position must leave at least one unmarked class")
 
     negative_logits = values.masked_fill(~negative_class_mask, -torch.inf)
@@ -170,25 +163,18 @@ def negative_set_log_odds_loss(
     log_odds_budget = math.log(float(mass_budget) / (1.0 - float(mass_budget)))
     per_position = F.relu(log_negative - log_unmarked - log_odds_budget)
     per_position = torch.where(has_negative, per_position, torch.zeros_like(per_position))
-    valid = per_position[has_negative]
-
-    if valid.numel() == 0:
-        loss = per_position if reduction == "none" else logits.sum() * 0.0
-        mass = torch.zeros((), device=logits.device)
-        max_mass = torch.zeros((), device=logits.device)
-        active = torch.zeros((), device=logits.device)
+    valid_count = has_negative.sum().clamp_min(1)
+    if reduction == "mean":
+        loss = (per_position * has_negative).sum() / valid_count
+    elif reduction == "sum":
+        loss = (per_position * has_negative).sum()
     else:
-        if reduction == "mean":
-            loss = valid.mean()
-        elif reduction == "sum":
-            loss = valid.sum()
-        else:
-            loss = per_position
-        log_total = torch.logsumexp(values, dim=-1)
-        masses = (log_negative[has_negative] - log_total[has_negative]).exp()
-        mass = masses.mean()
-        max_mass = masses.max()
-        active = (valid > 0).float().mean()
+        loss = per_position
+    log_total = torch.logsumexp(values, dim=-1)
+    masses = (log_negative - log_total).exp()
+    mass = (masses * has_negative).sum() / valid_count
+    max_mass = masses.masked_fill(~has_negative, 0.0).max()
+    active = ((per_position > 0) & has_negative).float().sum() / valid_count
     return NegativeSetStats(loss, mass, max_mass, active, has_negative.sum())
 
 
