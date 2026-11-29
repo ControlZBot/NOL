@@ -60,8 +60,11 @@ def test_language_training_mode_is_explicitly_gated_and_detached():
     events = workflow.get("on", workflow.get(True))
     options = events["workflow_dispatch"]["inputs"]["mode"]["options"]
     assert "language_train" in options
+    assert "prepare_corpus" in options
     source = (ROOT / ".github/workflows/kaggle-runner.yml").read_text(encoding="utf-8")
     assert "language_train requires research_dataset_id" in source
     assert 'CONFIRM_FULL_TRAINING" == "true"' in source
     assert "kaggle_english_logic_tpu_v5e8.ipynb" in source
     assert "checkpoint_final[.]pt" in source
+    assert "prepare_wikitext103_corpus.ipynb" in source
+    assert '"" if mode == "prepare_corpus" else "NvidiaTeslaT4"' in source
