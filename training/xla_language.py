@@ -129,18 +129,15 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
 
     english_manifest = Path(english_dir) / "manifest.json"
     logic_manifest = Path(logic_dir) / "manifest.json"
+    english_manifest_data = json.loads(english_manifest.read_text(encoding="utf-8"))
     contract = {
         "english_manifest_sha256": hashlib.sha256(english_manifest.read_bytes()).hexdigest(),
+        "english_prepared_file_sha256": english_manifest_data.get("prepared_file_sha256", {}),
         "logic_manifest_sha256": hashlib.sha256(logic_manifest.read_bytes()).hexdigest(),
-        "model": config["model"], "objective": objective,
-        "optimizer": optimizer_config, "world_size": world_size,
-        "seed": seed, "english_per_logic": mixture_ratio,
-        "training": {
-            key: training.get(key) for key in (
-                "batch_size", "grad_accum", "max_steps", "precision",
-                "grad_clip", "gradient_clip_mode",
-            )
-        },
+        # Bind resume to the entire effective config, not a hand-picked subset.
+        "full_config": config,
+        "world_size": world_size,
+        "english_per_logic": mixture_ratio,
     }
     contract_hash = hashlib.sha256(
         json.dumps(contract, sort_keys=True).encode("utf-8")
