@@ -1,0 +1,163 @@
+"""Datasets and evaluator for mixed English/logic negative-only training."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch.utils.data import Dataset
+
+from objectives.procedural import compute_procedural_objective
+from training.procedural import ProceduralNegativeDataset
+
+
+class EnglishNegativeDataset(Dataset):
+    """Memory-mapped English byte contexts and sparse forbidden-byte sets."""
+
+    def __init__(self, data_dir: str | Path, split: str):
+        root = Path(data_dir)
+        manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+        if manifest.get("format") != "nol_english_negative_v1":
+            raise ValueError("unsupported English dataset format")
+        if manifest.get("source_provenance_reviewed") is not True:
+            raise ValueError("English dataset has not passed source-provenance review")
+        summary = manifest["splits"][split]
+        count = int(summary["samples"])
+        self.tokens = np.load(root / summary["tokens_file"], mmap_mode="r")[:count]
+        self.ids = np.load(root / summary["negative_ids_file"], mmap_mode="r")[:count]
+        self.mask = np.load(root / summary["negative_mask_file"], mmap_mode="r")[:count]
+        if self.tokens.shape != (count, 1024):
+            raise ValueError(f"English token shape mismatch in {split}")
+        if self.ids.ndim != 3 or self.ids.shape[:2] != (count, 1):
+            raise ValueError(f"English sparse-negative shape mismatch in {split}")
+        if self.mask.shape != self.ids.shape:
+            raise ValueError(f"English negative mask mismatch in {split}")
+        if self.tokens.dtype != np.uint16 or self.ids.dtype != np.uint16 or self.mask.dtype != np.bool_:
+            raise TypeError(f"English array dtype mismatch in {split}")
+        if not np.all(self.tokens[:, 0] == 256) or np.any(self.tokens[:, 1:] > 255):
+            raise ValueError(f"invalid byte/BOS encoding in English split {split}")
+        if not np.all(self.mask.any(axis=-1)):
+            raise ValueError(f"English rows without negative labels in {split}")
+        selected = self.ids[self.mask]
+        if selected.size and (selected.min() < 0 or selected.max() > 255):
+            raise ValueError(f"English negative byte outside output vocabulary in {split}")
+        metadata_path = root / summary["metadata_file"]
+        with metadata_path.open("r", encoding="utf-8") as handle:
+            metadata_count = sum(1 for line in handle if line.strip())
+        if metadata_count != count:
+            raise ValueError(f"English metadata row count mismatch in {split}")
+        self.split = split
+
+    def __len__(self):
+        return len(self.tokens)
+
+    def __getitem__(self, index):
+        return (
+            torch.from_numpy(np.array(self.tokens[index], dtype=np.int64)),
+            torch.from_numpy(np.array(self.ids[index], dtype=np.int64)),
+            torch.from_numpy(np.array(self.mask[index], dtype=np.bool_)),
+        )
+
+
+class PaddedProceduralDataset(Dataset):
+    """Adapt short rule contexts to the shared 1024-byte NOL language profile."""
+
+    def __init__(self, data_dir: str | Path, split: str, sequence_bytes: int = 1024):
+        self.base = ProceduralNegativeDataset(data_dir, split)
+        self.sequence_bytes = int(sequence_bytes)
+        if self.sequence_bytes < self.base.tokens.shape[1]:
+            raise ValueError("language sequence length is shorter than procedural contexts")
+
+    def __len__(self):
+        return len(self.base)
+
+    def __getitem__(self, index):
+        tokens, ids, mask = self.base[index]
+        context = tokens[1:]
+        padded = torch.full((self.sequence_bytes,), ord(" "), dtype=torch.long)
+        padded[0] = 256
+        padded[-context.numel():] = context
+        return padded, ids[-1:], mask[-1:]
+
+
+class EnglishLogicMixture(Dataset):
+    """Deterministic 95:5 English/logic mixture with distributed-sampler support."""
+
+    def __init__(self, english: Dataset, logic: Dataset, english_per_logic: int = 19):
+        if len(english) < english_per_logic or len(logic) < 1:
+            raise ValueError("mixture requires enough English rows and at least one logic row")
+        self.english = english
+        self.logic = logic
+        self.english_per_logic = int(english_per_logic)
+        self.group_size = self.english_per_logic + 1
+        self.groups = len(english) // self.english_per_logic
+
+    def __len__(self):
+        return self.groups * self.group_size
+
+    def __getitem__(self, index):
+        group, slot = divmod(index, self.group_size)
+        if slot == self.english_per_logic:
+            return self.logic[group % len(self.logic)]
+        return self.english[group * self.english_per_logic + slot]
+
+
+@torch.no_grad()
+def evaluate_language_dataset(model, dataset, batch_size: int, device, objective_config: dict):
+    """Evaluate only forbidden-mass and allowed-set behavior; no target labels."""
+    loader = torch.utils.data.DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=0)
+    was_training = model.training
+    model.eval()
+    losses, forbidden_masses, legal_masses, legal_top1 = [], [], [], []
+    top_classes = []
+    legal_entropies = []
+    try:
+        for tokens, negative_ids, negative_mask in loader:
+            tokens = tokens.to(device)
+            negative_ids = negative_ids.to(device)
+            negative_mask = negative_mask.to(device)
+            logits = model(tokens)[:, -1:, :].float()
+            stats = compute_procedural_objective(
+                logits, negative_ids, negative_mask, objective_config
+            )
+            dense = torch.zeros_like(logits, dtype=torch.bool)
+            ids = negative_ids.long()
+            rows = torch.arange(ids.shape[0], device=device)[:, None, None].expand_as(ids)
+            times = torch.zeros_like(ids)
+            dense[rows[negative_mask], times[negative_mask], ids[negative_mask]] = True
+            probabilities = logits.softmax(dim=-1)
+            forbidden = (probabilities * dense).sum(dim=-1).squeeze(1)
+            legal_mask = ~dense
+            legal = (probabilities * legal_mask).sum(dim=-1).squeeze(1)
+            prediction = logits.argmax(dim=-1).squeeze(1)
+            prediction_is_legal = ~dense.squeeze(1).gather(1, prediction[:, None]).squeeze(1)
+            legal_probabilities = probabilities * legal_mask
+            normalized = legal_probabilities / legal.clamp_min(1e-12)[:, None, None]
+            entropy = -(normalized.clamp_min(1e-12) * normalized.clamp_min(1e-12).log()).sum(dim=-1).squeeze(1)
+            losses.append(stats.loss.detach().float().cpu())
+            forbidden_masses.append(forbidden.cpu())
+            legal_masses.append(legal.cpu())
+            legal_top1.append(prediction_is_legal.float().cpu())
+            top_classes.extend(prediction.cpu().tolist())
+            legal_entropies.extend(entropy.cpu().tolist())
+    finally:
+        model.train(was_training)
+    if not losses:
+        raise ValueError("cannot evaluate an empty dataset")
+    forbidden_values = torch.cat(forbidden_masses)
+    legal_values = torch.cat(legal_masses)
+    top1_values = torch.cat(legal_top1)
+    counts = {}
+    for value in top_classes:
+        counts[value] = counts.get(value, 0) + 1
+    return {
+        "samples": len(top_classes),
+        "mean_negative_set_loss": float(torch.stack(losses).mean()),
+        "mean_forbidden_mass": float(forbidden_values.mean()),
+        "mean_allowed_mass": float(legal_values.mean()),
+        "top1_allowed_accuracy": float(top1_values.mean()),
+        "unique_top1_bytes": len(counts),
+        "dominant_top1_fraction": max(counts.values()) / len(top_classes),
+        "mean_entropy_within_allowed_set": float(np.mean(legal_entropies)),
+    }
