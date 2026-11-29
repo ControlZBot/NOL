@@ -34,7 +34,7 @@ def test_language_tpu_profile_uses_1024_byte_context_and_eight_core_budget():
     assert config["data"]["format"] == "english_lexicon_plus_procedural_logic"
     assert config["data"]["target_raw_corpus_bytes"] == 1_073_741_824
     assert config["data"]["min_source_documents"] >= 30
-    assert config["data"]["english_per_logic"] == 99
+    assert config["data"]["english_per_logic"] == 19
     assert config["training"]["max_steps"] == 1_000_000
     assert config["training"]["wallclock_seconds"] == 27_000
     assert config["training"]["precision"] == "bf16"
