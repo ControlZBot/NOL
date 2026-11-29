@@ -10,6 +10,7 @@ from datetime import date
 from pathlib import Path
 
 ARTICLE_TITLE = re.compile(r"^=\s*([^=].*?)\s*=$")
+DATASET_REVISION = "00aa25585682d4957f9e86edc73f59be7419af99"
 
 
 def import_wikitext103(output_dir: str | Path, *, shard_count: int = 80,
@@ -23,7 +24,10 @@ def import_wikitext103(output_dir: str | Path, *, shard_count: int = 80,
     output_dir = Path(output_dir)
     raw_dir = output_dir / "raw_text"
     raw_dir.mkdir(parents=True, exist_ok=True)
-    dataset = load_dataset("Salesforce/wikitext", "wikitext-103-raw-v1")
+    dataset = load_dataset(
+        "Salesforce/wikitext", "wikitext-103-raw-v1",
+        revision=DATASET_REVISION,
+    )
     if "train" not in dataset:
         raise RuntimeError("WikiText-103 raw dataset did not provide its train split")
 
@@ -58,7 +62,7 @@ def import_wikitext103(output_dir: str | Path, *, shard_count: int = 80,
         shards[index % shard_count].append(article)
 
     accessed = date.today().isoformat()
-    source_url = "https://huggingface.co/datasets/Salesforce/wikitext"
+    source_url = f"https://huggingface.co/datasets/Salesforce/wikitext/tree/{DATASET_REVISION}/wikitext-103-raw-v1"
     source_rows, total_bytes = [], 0
     for index, shard in enumerate(shards):
         relative = f"wikitext_{index:03d}.txt"
@@ -73,6 +77,7 @@ def import_wikitext103(output_dir: str | Path, *, shard_count: int = 80,
         ]
         source_rows.append({
             "relative_path": relative,
+            "dataset_revision": DATASET_REVISION,
             "article_count": len(shard),
             "article_title_hashes": json.dumps(article_title_hashes, separators=(",", ":")),
             "title": f"WikiText-103 training shard {index:03d} ({len(shard)} articles)",
@@ -88,7 +93,7 @@ def import_wikitext103(output_dir: str | Path, *, shard_count: int = 80,
         })
 
     fields = [
-        "relative_path", "article_count", "article_title_hashes",
+        "relative_path", "dataset_revision", "article_count", "article_title_hashes",
         "title", "source_url", "accessed_on", "rights_status",
         "license_name", "review_notes", "reviewed_by_role", "reviewed_on",
         "jurisdiction_reviewed", "rights_evidence",
@@ -111,6 +116,7 @@ def import_wikitext103(output_dir: str | Path, *, shard_count: int = 80,
     (output_dir / "ATTRIBUTION.txt").write_text(attribution, encoding="utf-8")
     report = {
         "dataset": "Salesforce/wikitext",
+        "dataset_revision": DATASET_REVISION,
         "config": "wikitext-103-raw-v1",
         "source_split_used": "train",
         "articles_imported": len(articles),
