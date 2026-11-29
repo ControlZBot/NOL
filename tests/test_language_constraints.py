@@ -62,6 +62,7 @@ def test_builder_writes_auditable_negative_only_arrays(tmp_path):
     )
     assert manifest["format"] == "nol_english_negative_v1"
     assert manifest["objective_contract"]["optimizer_receives_positive_targets"] is False
+    assert manifest["article_level_split_audit"]["article_hashes_disjoint"] is True
     assert set(manifest["document_level_splits"]) == {"train", "validation", "test"}
     training_documents = [
         {"bytes": strip_gutenberg_boilerplate((raw_dir / name).read_bytes()), "path": name, "sha256": name}
