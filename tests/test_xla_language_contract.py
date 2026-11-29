@@ -82,3 +82,22 @@ def test_language_training_mode_is_explicitly_gated_and_detached():
     assert "prepare_wikitext103_corpus.ipynb" in source
     assert 'elif mode != "prepare_corpus":' in source
     assert 'metadata["machine_shape"] = "NvidiaTeslaT4"' in source
+
+
+
+def test_xla_resident_adaptive_clipping_matches_parameter_relative_limit():
+    import torch
+    from training.xla_language import _clip_gradients_xla_
+
+    parameter = torch.nn.Parameter(torch.tensor([3.0, 4.0]))
+    parameter.grad = torch.tensor([3.0, 4.0])
+    bias = torch.nn.Parameter(torch.tensor([2.0]))
+    bias.grad = torch.tensor([10.0])
+    metrics = _clip_gradients_xla_(
+        [parameter, bias], mode="adaptive", max_norm=0.1,
+        agc_clip_factor=0.1, eps=1e-3, skip_1d=True,
+    )
+    assert torch.allclose(parameter.grad.norm(), torch.tensor(0.5), atol=1e-5)
+    assert torch.equal(bias.grad, torch.tensor([10.0]))
+    assert metrics["clipped_parameter_count"].item() == 1
+    assert metrics["eligible_parameter_count"].item() == 1
