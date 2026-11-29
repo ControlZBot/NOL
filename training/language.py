@@ -144,10 +144,13 @@ class EnglishLogicMixture(Dataset):
         self.logic = logic
         self.english_per_logic = int(english_per_logic)
         self.group_size = self.english_per_logic + 1
-        self.groups = max(
+        minimum_groups = max(
             (len(english) + self.english_per_logic - 1) // self.english_per_logic,
             len(logic),
         )
+        # 100-example groups are divisible by 8 only when group count is even.
+        # This avoids DistributedSampler dropping rows and perturbing the mix.
+        self.groups = ((minimum_groups + 1) // 2) * 2
 
     def __len__(self):
         return self.groups * self.group_size
