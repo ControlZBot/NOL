@@ -10,6 +10,7 @@ import argparse
 import csv
 import hashlib
 import json
+import re
 from datetime import date
 from pathlib import Path
 from urllib.parse import quote
@@ -32,9 +33,20 @@ def article_identity(title: str, url: str) -> tuple[str, str, str]:
     return title, url, digest
 
 
+def clean_wikipedia_text(raw_text: str) -> str:
+    try:
+        import mwparserfromhell
+    except ImportError as exc:
+        raise RuntimeError("Install mwparserfromhell==0.7.2 to remove Wikipedia markup safely") from exc
+    parsed = mwparserfromhell.parse(str(raw_text))
+    body = parsed.strip_code(normalize=True, collapse=True)
+    body = re.sub(r"\\s+", " ", body).strip()
+    return body
+
+
 def article_payload(row: dict, min_article_bytes: int = 256) -> tuple[bytes, str, str, str] | None:
     title, url, digest = article_identity(row.get("title", ""), row.get("url", ""))
-    body = str(row.get("text", "")).strip()
+    body = clean_wikipedia_text(row.get("text", ""))
     if len(body.encode("utf-8")) < min_article_bytes:
         return None
     payload = f"= {title} =\n{body}\n\n".encode("utf-8")
