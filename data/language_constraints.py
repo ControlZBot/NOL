@@ -325,6 +325,14 @@ def build_dataset(input_dir, source_manifest, output_dir, *, stride=1024,
                 raise ValueError(f"invalid article attribution JSON for {document['path']}") from exc
             if not isinstance(titles, list) or not isinstance(article_urls, list):
                 raise ValueError(f"invalid article attribution lists for {document['path']}")
+            if any(not isinstance(title, str) or not title.strip() for title in titles):
+                raise ValueError(f"empty article title in attribution metadata for {document['path']}")
+            expected_title_hashes = [
+                hashlib.sha256(title.casefold().strip().encode("utf-8")).hexdigest()
+                for title in titles
+            ]
+            if hashes != expected_title_hashes:
+                raise ValueError(f"article identity hashes do not match titles for {document['path']}")
             if len(titles) != len(hashes) or len(article_urls) != len(hashes):
                 raise ValueError(f"article attribution count mismatch for {document['path']}")
             if any(not isinstance(url, str) or not url.startswith("https://en.wikipedia.org/wiki/") for url in article_urls):
