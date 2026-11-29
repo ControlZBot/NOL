@@ -340,7 +340,7 @@ jobs:
               cell["source"] = joined.splitlines(keepends=True)
           if mode not in {"tpu_train", "language_train", "prepare_corpus"} and not found_mode:
               raise RuntimeError("Could not locate RUN_MODE selector in Kaggle notebook.")
-          if mode not in {"tpu_train", "language_train", "prepare_corpus"} and not found_source_sha:
+          if mode != "prepare_corpus" and not found_source_sha:
               raise RuntimeError("Could not locate expected source SHA placeholder in Kaggle notebook.")
           if mode not in {"tpu_train", "language_train", "prepare_corpus"} and not found_procedural_config:
               raise RuntimeError("Could not locate procedural config placeholder in Kaggle notebook.")
