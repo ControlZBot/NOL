@@ -40,6 +40,10 @@ class EnglishNegativeDataset(Dataset):
                 raise ValueError("English corpus contains an unreviewed source")
             if not str(row.get("license_name", "")).strip():
                 raise ValueError("English corpus source lacks an exact license name")
+            if len(row.get("article_titles", [])) != int(row.get("article_count", 0)):
+                raise ValueError("English corpus source lacks per-article titles")
+            if len(row.get("article_urls", [])) != int(row.get("article_count", 0)):
+                raise ValueError("English corpus source lacks per-article attribution URLs")
             if len(str(row.get("review_notes", "")).strip()) < 20:
                 raise ValueError("English corpus source lacks substantive rights-review notes")
             if not any(token in str(row.get("rights_evidence", "")).lower() for token in ("http://", "https://")):
