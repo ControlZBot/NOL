@@ -74,6 +74,19 @@ def test_builder_writes_auditable_negative_only_arrays(tmp_path):
         rows = [json.loads(line) for line in (out / summary["metadata_file"]).read_text().splitlines()]
         assert len(rows) == summary["samples"]
         assert all("target_byte" not in row for row in rows)
+        assert summary["constraint_type_counts"]
+        assert summary["positions_considered"] >= summary["samples"]
+        assert 0.0 < summary["eligible_fraction"] <= 1.0
+        assert manifest["prepared_file_sha256"][summary["tokens_file"]]
+        first = rows[0]
+        source = (raw_dir / first["source_path"]).read_bytes()
+        position = int(first["source_byte_offset"])
+        allowed, _ = allowed_next_bytes(source[position - 1023:position], build_trie([
+            {"bytes": source, "path": "train", "sha256": "fixture"}
+        ])[0])
+        assert source[position] in allowed
+        active = set(ids[0][mask[0]].tolist())
+        assert active == set(range(256)) - allowed
     from training.language import EnglishNegativeDataset
     dataset = EnglishNegativeDataset(out, split)
     assert len(dataset) == summary["samples"]
