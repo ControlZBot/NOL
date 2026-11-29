@@ -28,7 +28,8 @@ def test_trie_allowed_sets_are_contextual():
     allowed_start, start_kind = allowed_next_bytes(b"the ", trie)
     assert start_kind == "word_start"
     assert ord("a") in allowed_start and ord("!") in allowed_start
-    assert ord("z") in allowed_start
+    assert ord("c") in allowed_start and ord("d") in allowed_start
+    assert ord("z") not in allowed_start
     assert ord("0") in allowed_start
     assert ord("@") not in allowed_start
     assert 0 not in allowed_start
