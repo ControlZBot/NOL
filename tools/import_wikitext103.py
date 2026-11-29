@@ -79,6 +79,7 @@ def import_wikitext103(output_dir: str | Path, *, shard_count: int = 80,
             "source_url": source_url,
             "accessed_on": accessed,
             "rights_status": "not_reviewed",
+            "license_name": "",
             "review_notes": "",
             "reviewed_by_role": "",
             "reviewed_on": "",
@@ -89,7 +90,7 @@ def import_wikitext103(output_dir: str | Path, *, shard_count: int = 80,
     fields = [
         "relative_path", "article_count", "article_title_hashes",
         "title", "source_url", "accessed_on", "rights_status",
-        "review_notes", "reviewed_by_role", "reviewed_on",
+        "license_name", "review_notes", "reviewed_by_role", "reviewed_on",
         "jurisdiction_reviewed", "rights_evidence",
     ]
     with (output_dir / "sources.csv").open("w", encoding="utf-8", newline="") as handle:
