@@ -276,7 +276,14 @@ def build_dataset(input_dir, source_manifest, output_dir, *, stride=1024,
             {
                 "path": doc["path"], "sha256": doc["sha256"],
                 "raw_sha256": doc["raw_sha256"], "bytes": len(doc["bytes"]),
+                "title": doc["provenance"]["title"],
+                "source_url": doc["provenance"]["source_url"],
+                "accessed_on": doc["provenance"]["accessed_on"],
                 "rights_status": doc["provenance"]["rights_status"],
+                "reviewed_by_role": doc["provenance"]["reviewed_by_role"],
+                "reviewed_on": doc["provenance"]["reviewed_on"],
+                "jurisdiction_reviewed": doc["provenance"]["jurisdiction_reviewed"],
+                "rights_evidence": doc["provenance"]["rights_evidence"],
             }
             for doc in documents
         ],
