@@ -72,8 +72,6 @@ def test_language_and_corpus_preparation_notebooks_compile():
         "notebooks/kaggle_english_logic_tpu_v5e8.ipynb",
         "notebooks/prepare_wikitext103_corpus.ipynb",
         "notebooks/prepare_wikimedia_english_corpus.ipynb",
-        "notebooks/prepare_wikimedia_english_corpus.ipynb",
-        "notebooks/prepare_wikimedia_english_corpus.ipynb",
     ):
         notebook = json.loads((ROOT / relative).read_text(encoding="utf-8"))
         assert notebook["nbformat"] == 4
