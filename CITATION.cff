@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+message: "If you use or discuss NOL, please cite the repository and identify the exact commit or experiment configuration."
+title: "Negative-Only Learning (NOL)"
+type: software
+authors:
+  - name: "ControlZBot"
+repository-code: "https://github.com/ControlZBot/NOL"
+version: "0.16-unified-nol-ecosystem"
+abstract: >-
+  An experimental sequence-learning research framework investigating
+  optimization from explicitly negative continuation constraints, using a
+  custom causal byte-level Constraint-Field Network. Current evidence is
+  limited to software validation and synthetic finite-state experiments.

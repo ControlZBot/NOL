@@ -1,0 +1,40 @@
+name: Build Kaggle source bundle
+
+on:
+  pull_request:
+    branches:
+      - develop
+    paths:
+      - '**.py'
+      - '**.yaml'
+      - '**.yml'
+      - '**.ipynb'
+      - 'VERSION'
+      - 'requirements.txt'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Build source bundle
+        run: |
+          mkdir -p dist/NOL-100
+          rsync -a ./ dist/NOL-100/ \
+            --exclude '.git' --exclude '.pytest_cache' --exclude '__pycache__' \
+            --exclude 'datasets' --exclude 'raw_text' --exclude 'runs' --exclude 'dist' \
+            --exclude '*.pt' --exclude '*.npy' --exclude '*.npz' --exclude '*.jsonl'
+          cd dist
+          zip -qr NOL-100-v0.16-unified.zip NOL-100
+      - name: Upload Kaggle bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOL-100-v0.16-unified
+          path: dist/NOL-100-v0.16-unified.zip
+          if-no-files-found: error
+          retention-days: 14
