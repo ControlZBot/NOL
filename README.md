@@ -43,7 +43,7 @@ Run #34 and Run #35 used the negative-set log-odds objective with a forbidden-ma
 
 - **Procedural constraints:** finite-state tasks with explicit transition rules and validated forbidden labels.
 - **Contextual inference:** a separate synthetic experiment family that hides rule descriptors and provides demonstrations.
-- **NAPS:** a bounded latent activation-pathway prototype; it is not a completed search, decoding, or planning system.
+- **NAPS:** a bounded latent activation-pathway prototype; it is not a completed search, decoding, or planning system. See the [NAPS prototype note](research/NAPS_PROTOTYPE.md) for its interfaces, limitations, tests, and integration gate.
 - **Experience memory:** external SQLite-WAL episodic storage, not a learned neural memory subsystem.
 - **Evaluation tools:** calibration, output diversity, forbidden/legal probability mass, per-rule metrics, counterfactual probes, and representation diagnostics.
 
