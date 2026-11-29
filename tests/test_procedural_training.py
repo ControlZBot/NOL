@@ -504,3 +504,57 @@ def test_balanced_constraint_curriculum_rejects_unequal_rule_groups():
         BalancedConstraintCurriculumSampler(
             Rows(), [1, 2, 3], ["a", "a", "b"]
         )
+
+
+
+@pytest.mark.parametrize(
+    ("state_count", "expected_version", "expected_profile"),
+    [
+        (16, "procedural-goal-constraints-v3-rule-generalization", "run32_balanced_rule_composition_v1"),
+        (32, "procedural-goal-constraints-v4-state-space-scaling", "run35_state32_rule_composition_v1"),
+    ],
+)
+def test_procedural_manifest_accepts_supported_state_space_profiles(
+    tmp_path, state_count, expected_version, expected_profile
+):
+    from training.procedural import _validate_procedural_manifest
+
+    manifest = write_dataset(
+        tmp_path / str(state_count),
+        seed=1337,
+        per_rule=2,
+        train_per_rule=3,
+        state_count=state_count,
+    )
+    assert manifest["version"] == expected_version
+    assert manifest["experiment_profile"] == expected_profile
+    _validate_procedural_manifest(manifest, {"state_count": state_count})
+
+
+def test_procedural_manifest_rejects_config_dataset_state_count_mismatch(tmp_path):
+    from training.procedural import _validate_procedural_manifest
+
+    manifest = write_dataset(
+        tmp_path / "state32",
+        seed=1337,
+        per_rule=2,
+        train_per_rule=3,
+        state_count=32,
+    )
+    with pytest.raises(ValueError, match="version mismatch"):
+        _validate_procedural_manifest(manifest, {"state_count": 16})
+
+
+def test_procedural_manifest_rejects_tampered_rule_state_count(tmp_path):
+    from training.procedural import _validate_procedural_manifest
+
+    manifest = write_dataset(
+        tmp_path / "state32",
+        seed=1337,
+        per_rule=2,
+        train_per_rule=3,
+        state_count=32,
+    )
+    manifest["splits"]["train"]["rule_signatures"][0]["state_count"] = 16
+    with pytest.raises(ValueError, match="rules do not match state_count"):
+        _validate_procedural_manifest(manifest, {"state_count": 32})
