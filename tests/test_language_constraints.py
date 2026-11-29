@@ -49,7 +49,7 @@ def _write_fixture(root: Path):
     manifest.write_text(
         "relative_path,title,source_url,accessed_on,rights_status,license_name,review_notes,reviewed_by_role,reviewed_on,jurisdiction_reviewed,rights_evidence,article_count,article_title_hashes\n"
         + "".join(
-            f"{name},{name},https://example.org/{name},2026-11-29,public_domain_reviewed,Fixture Public Domain,fixture review completed for test source,adult reviewer,2026-11-29,Romania/EU,https://example.org/license,1,[{json.dumps(hashlib.sha256(name.encode()).hexdigest())}]\n"
+            f"{name},{name},https://example.org/{name},2026-11-29,public_domain_reviewed,Fixture Public Domain,fixture review completed for test source,adult reviewer,2026-11-29,Romania/EU,https://example.org/license,1,[{json.dumps(name)}],[{json.dumps('https://en.wikipedia.org/wiki/' + name)}],[{json.dumps(hashlib.sha256(name.encode()).hexdigest())}]\n"
             for name in ("a.txt", "b.txt", "c.txt")
         ),
         encoding="utf-8",
