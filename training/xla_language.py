@@ -203,6 +203,56 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
     stop_reason = "max_steps_reached"
     log = metrics_path.open("a", encoding="utf-8") if rank == 0 else None
 
+    # Same-session TPU preflight: compile a real 1024-byte batch, verify finite
+    # loss/gradients and exercise adaptive clipping without updating weights.
+    preflight_loader = DataLoader(
+        train_data, batch_size=batch_size, shuffle=False, num_workers=0
+    )
+    preflight_tokens, preflight_ids, preflight_mask = next(iter(preflight_loader))
+    preflight_tokens = preflight_tokens.to(device)
+    preflight_ids = preflight_ids.to(device)
+    preflight_mask = preflight_mask.to(device)
+    optimizer.zero_grad(set_to_none=True)
+    with torch.autocast(device_type="xla", dtype=torch.bfloat16, enabled=use_bf16):
+        preflight_logits = model(preflight_tokens)[:, -1:, :]
+        preflight_stats = compute_procedural_objective(
+            preflight_logits, preflight_ids, preflight_mask, objective
+        )
+    if not bool(torch.isfinite(preflight_stats.loss.detach()).all().item()):
+        raise FloatingPointError("TPU preflight produced a non-finite loss")
+    preflight_stats.loss.backward()
+    preflight_grads = [parameter.grad for parameter in model.parameters() if parameter.grad is not None]
+    if not preflight_grads:
+        raise FloatingPointError("TPU preflight produced no gradients")
+    finite_gradient_flags = torch.stack([
+        torch.isfinite(gradient).all() for gradient in preflight_grads
+    ])
+    if not bool(finite_gradient_flags.all().item()):
+        raise FloatingPointError("TPU preflight produced non-finite gradients")
+    preflight_clipping = clip_gradients_(
+        model.parameters(), mode=clip_mode, max_norm=grad_clip,
+        agc_clip_factor=grad_clip, eps=clip_eps, skip_1d=skip_1d,
+    )
+    preflight_report = {
+        "status": "passed",
+        "world_size": world_size,
+        "sequence_bytes": model_config.max_seq_len,
+        "global_batch_size": batch_size * world_size,
+        "loss": float(preflight_stats.loss.detach().float().cpu()),
+        "forbidden_mass": float(preflight_stats.negative_mass.detach().float().cpu()),
+        "gradient_tensors_checked": len(preflight_grads),
+        "gradient_norm_pre_clip": preflight_clipping["pre_clip_global_norm"],
+        "gradient_norm_post_clip": preflight_clipping["post_clip_global_norm"],
+        "weights_updated": False,
+        "optimizer_step_called": False,
+    }
+    optimizer.zero_grad(set_to_none=True)
+    if rank == 0:
+        (output_dir / "preflight.json").write_text(
+            json.dumps(preflight_report, indent=2), encoding="utf-8"
+        )
+    xm.rendezvous("nol-language-tpu-preflight-complete")
+
     def evaluate_all(full=False):
         if full:
             en_data = english_validation
@@ -376,6 +426,7 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
                 ) * wallclock_seconds,
                 "approximate_mixture_passes": (step * batch_size * accumulation * world_size) / len(train_data),
                 "data_contract_sha256": contract_hash, "metrics": final_metrics,
+                "preflight": preflight_report,
                 "limitations": [
                     "English objective constrains lexicon spelling and word boundaries, not complete syntax or semantics",
                     "logic objective is local next-transition legality, not multi-step reasoning",
