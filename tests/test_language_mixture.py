@@ -70,3 +70,13 @@ def test_language_evaluator_reports_allowed_and_forbidden_mass():
     assert abs(metrics["mean_forbidden_mass"] + metrics["mean_allowed_mass"] - 1.0) < 1e-6
     assert metrics["top1_allowed_accuracy"] == 1.0
     assert metrics["unique_top1_bytes"] == 1
+
+
+
+def test_mixture_length_is_divisible_by_eight_for_distributed_sampling():
+    english = TinyDataset("english", 191)
+    logic = TinyDataset("logic", 11)
+    mixed = EnglishLogicMixture(english, logic, english_per_logic=99)
+    assert len(mixed) % 8 == 0
+    values = [mixed[index][0] for index in range(len(mixed))]
+    assert values.count("logic") * 99 == values.count("english")
