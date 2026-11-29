@@ -1,6 +1,6 @@
 # Development workflow
 
-NOL is a publicly visible experimental research repository. The current source snapshot is being prepared for the default branch through a reviewed release pull request. The code is not yet licensed under an open-source license; see the licensing note in [README.md](README.md).
+NOL is a publicly visible experimental research repository. The current source snapshot is being prepared for the default branch through a reviewed release pull request. The repository is distributed under the MIT License. Redistributed copies and substantial portions must retain the copyright and permission notice identifying ControlZBot; see [LICENSE](LICENSE).
 
 ## Branching
 

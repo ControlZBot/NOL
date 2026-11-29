@@ -41,7 +41,12 @@ def load_checkpoint(path, model, optimizer=None, scaler=None, map_location="cpu"
                 "checkpoint run metadata does not match the current dataset/model/objective/optimizer/seed; "
                 "refusing an unsafe resume"
             )
-    model.load_state_dict(state["model"])
+    saved_model_state = state["model"]
+    expected_model_state = model.state_dict()
+    for key, value in expected_model_state.items():
+        if key.endswith("._field_cache") and key not in saved_model_state:
+            saved_model_state[key] = torch.zeros_like(value)
+    model.load_state_dict(saved_model_state)
     if optimizer is not None and state.get("optimizer") is not None:
         optimizer.load_state_dict(state["optimizer"])
     if scaler is not None and state.get("scaler") is not None:

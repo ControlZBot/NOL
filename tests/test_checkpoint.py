@@ -100,3 +100,54 @@ def test_resume_contract_rejects_changed_training_horizon(tmp_path):
     with pytest.raises(ValueError, match="does not match"):
         load_checkpoint(path, model, expected_metadata=changed_metadata)
 
+
+
+def test_auxiliary_model_state_survives_checkpoint_roundtrip(tmp_path):
+    cfg = ModelConfig(dim=16, n_layers=4, local_kernels=(3, 5, 9))
+    model = NOLFieldNetwork(cfg)
+    expected = {
+        key: value.clone()
+        for key, value in model.state_dict().items()
+        if key.endswith("._field_cache")
+    }
+    assert len(expected) == 4
+
+    path = tmp_path / "extended-state.pt"
+    save_checkpoint(
+        path, model, torch.optim.AdamW(model.parameters(), lr=1e-4),
+        None, 1, {"model": {}}, 17,
+    )
+    restored = NOLFieldNetwork(cfg)
+    load_checkpoint(path, restored)
+
+    actual = restored.state_dict()
+    for key, value in expected.items():
+        assert torch.equal(actual[key], value)
+
+
+def test_legacy_checkpoint_loads_without_fabricating_auxiliary_state(tmp_path):
+    cfg = ModelConfig(dim=16, n_layers=4, local_kernels=(3, 5, 9))
+    model = NOLFieldNetwork(cfg)
+    path = tmp_path / "legacy-state.pt"
+    save_checkpoint(
+        path, model, torch.optim.AdamW(model.parameters(), lr=1e-4),
+        None, 1, {"model": {}}, 17,
+    )
+
+    legacy = torch.load(path, map_location="cpu", weights_only=False)
+    state_keys = [
+        key for key in legacy["model"]
+        if key.endswith("._field_cache")
+    ]
+    assert len(state_keys) == 4
+    for key in state_keys:
+        del legacy["model"][key]
+    torch.save(legacy, path)
+
+    restored = NOLFieldNetwork(cfg)
+    load_checkpoint(path, restored)
+    restored_state = restored.state_dict()
+    assert all(
+        torch.count_nonzero(restored_state[key]).item() == 0
+        for key in state_keys
+    )

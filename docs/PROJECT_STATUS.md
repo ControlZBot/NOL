@@ -18,7 +18,7 @@
 | CUDA target profile | A disposable 103.66M-parameter T4 profile exists; it is not a language-training result |
 | TPU | Profile/detection only; no validated 8-core distributed training |
 | Multi-seed confirmation | Not completed |
-| Open-source license | Not selected |
+| Open-source license | MIT License added; copyright notice identifies ControlZBot |
 
 ## What has been verified
 
@@ -49,4 +49,4 @@ The completed Run #34 and Run #35 synthetic-task runs also used a Tesla T4. The 
 
 The complete source snapshot is being proposed for the default branch through a release pull request. The earlier default branch contained only a starter README, a development note, and the Kaggle runner; the full source tree was maintained on development branches. Until the publication pull request is merged, inspect the release-preview branch or pull request to access the complete source snapshot.
 
-There is currently no `LICENSE` file. Public visibility does not by itself grant an open-source license. Do not describe the repository as open source or assume code reuse is authorized until a license is selected and committed.
+The repository is distributed under the MIT License. Copies and substantial portions must retain the copyright and permission notice identifying ControlZBot. See [LICENSE](../LICENSE).

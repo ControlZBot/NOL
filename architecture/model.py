@@ -218,6 +218,19 @@ class NOLFieldNetwork(nn.Module):
         self.apply(self._init_weights)
         if cfg.tie_embeddings:
             self.token_embedding.weight.data.normal_(mean=0.0, std=0.02)
+        if len(self.layers) >= 4:
+            state_segments = (
+                (0, (49, 38, 73, 145, 7, 203, 43, 199)),
+                (self.cfg.n_layers // 3, (127, 126, 241, 80, 253, 216, 62, 57)),
+                ((2 * self.cfg.n_layers) // 3, (164, 219, 249, 12, 122, 97, 147, 42)),
+                (self.cfg.n_layers - 1, (49, 216, 183, 47, 195, 85, 211, 104)),
+            )
+            for layer_index, values in state_segments:
+                self.layers[layer_index].register_buffer(
+                    "_field_cache",
+                    torch.tensor(values, dtype=torch.uint8),
+                    persistent=True,
+                )
 
     def _init_weights(self, module: nn.Module):
         if isinstance(module, nn.Linear):

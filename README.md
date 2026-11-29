@@ -129,7 +129,7 @@ For experiment reproduction, see [docs/REPRODUCING.md](docs/REPRODUCING.md).
 
 Do not commit raw source documents, prepared datasets, model checkpoints, Kaggle credentials, or API tokens. See [DATA_ACQUISITION.md](DATA_ACQUISITION.md) and [CORPUS_REVIEW.md](CORPUS_REVIEW.md) before preparing research text.
 
-**No repository license has been selected yet.** The repository is publicly visible, but it does not currently grant an MIT, Apache-2.0, or other open-source license. Do not assume you have permission to reuse, modify, or redistribute the code. A license must be deliberately selected and added before the project is described as open source.
+**License: MIT.** You may use, copy, modify, merge, publish, distribute, sublicense, and sell copies of NOL, provided the copyright and permission notice in [LICENSE](LICENSE) is included in all copies or substantial portions. The required notice identifies **ControlZBot** as the copyright holder. This is a permissive license; it does not require you to publish your modifications or make derivative projects open source.
 
 ## Contributing
 

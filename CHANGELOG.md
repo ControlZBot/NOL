@@ -25,3 +25,7 @@ The current release candidate is a research prototype, not a working language mo
 - `RELEASE_NOTES_v0.8.md`: end-to-end software smoke readiness.
 
 Older release notes are historical records and should not be read as statements of current model capability or readiness.
+
+## Licensing
+
+The repository now includes the MIT License with the copyright notice for ControlZBot. Redistributed copies and substantial portions must retain the required copyright and permission notice.

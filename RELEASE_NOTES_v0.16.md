@@ -23,6 +23,6 @@ The latest software CI run #521 passed the full test suite, CPU smoke paths, com
 - No validated multi-GPU distributed trainer.
 - No validated eight-core TPU training or TPU checkpoint/resume.
 - No multi-seed confirmation of the procedural results.
-- No open-source license has been selected.
+- The MIT License is included with the ControlZBot copyright notice.
 
 The current evidence is limited to software validation and synthetic constraint experiments. All capability claims must remain within that scope.

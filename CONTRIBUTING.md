@@ -53,6 +53,6 @@ A pull request should:
 
 Keep changes focused. Do not change several experimental variables in a single run unless the purpose is explicitly a combined intervention.
 
-## License status
+## License and attribution
 
-The repository currently has no `LICENSE` file. Do not assume the code is available under MIT, Apache-2.0, or another open-source license. The project owner must choose and add a license before the repository can be presented as open source or external code reuse can be invited. Until then, issues and discussion are welcome, but please do not assume broad reuse or redistribution rights.
+NOL is distributed under the MIT License. You may use, modify, redistribute, sublicense, and sell copies, provided you include the copyright and permission notice in copies or substantial portions of the Software. The required notice credits **ControlZBot**. See [LICENSE](LICENSE) for the complete terms.
