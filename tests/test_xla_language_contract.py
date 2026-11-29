@@ -39,6 +39,9 @@ def test_language_tpu_profile_uses_1024_byte_context_and_eight_core_budget():
     assert config["training"]["wallclock_seconds"] == 27_000
     assert config["training"]["precision"] == "bf16"
     assert config["training"]["eval_batch_size"] > config["training"]["batch_size"]
+    trainer = (ROOT / "training/xla_language.py").read_text(encoding="utf-8")
+    assert "nol-language-tpu-preflight-complete" in trainer
+    assert '"optimizer_step_called": False' in trainer
 
 
 def test_language_and_corpus_preparation_notebooks_compile():
@@ -66,5 +69,6 @@ def test_language_training_mode_is_explicitly_gated_and_detached():
     assert 'CONFIRM_FULL_TRAINING" == "true"' in source
     assert "kaggle_english_logic_tpu_v5e8.ipynb" in source
     assert "checkpoint_final[.]pt" in source
+    assert "preflight[.]json" in source
     assert "prepare_wikitext103_corpus.ipynb" in source
     assert '"" if mode == "prepare_corpus" else "NvidiaTeslaT4"' in source
