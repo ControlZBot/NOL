@@ -29,7 +29,7 @@ The data builder uses one sampled context per approximately 512 source bytes, ca
 
 ## Logic constraints
 
-The logic portion reuses the verified finite-state next-transition benchmark, padded into the same 1024-byte input profile. It is mixed at 1% of training examples by default. This is local rule-conditioned transition legality, not multi-step theorem proving or general reasoning.
+The logic portion reuses the verified finite-state next-transition benchmark, padded into the same 1024-byte input profile. It is mixed at 5% of training examples by default (19 English examples per logic example). This is an initial experimental balance, not a validated optimum. This is local rule-conditioned transition legality, not multi-step theorem proving or general reasoning.
 
 ## Training setup
 
