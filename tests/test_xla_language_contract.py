@@ -14,6 +14,7 @@ def test_language_trainer_and_data_modules_compile_without_eager_xla_import():
         "training/language.py",
         "data/language_constraints.py",
         "tools/import_wikitext103.py",
+        "tools/import_gutenberg_corpus.py",
     ):
         source = (ROOT / relative).read_text(encoding="utf-8")
         compile(source, relative, "exec")
@@ -100,6 +101,8 @@ def test_language_training_mode_is_explicitly_gated_and_detached():
     prep = json.loads((ROOT / "notebooks/prepare_wikitext103_corpus.ipynb").read_text(encoding="utf-8"))
     prep_source = "".join(prep["cells"][1]["source"])
     assert "article_title_hashes" in prep_source
+    assert "source_item_hashes" in prep_source
+    assert "source_item_count" in prep_source
     assert "article_attribution.csv" in prep_source
     assert '"license_name": ""' in prep_source
     assert 'elif mode != "prepare_corpus":' in source
