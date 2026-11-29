@@ -192,7 +192,7 @@ def evaluate_language_dataset(model, dataset, batch_size: int, device, objective
             legal_probabilities = probabilities * legal_mask
             normalized = legal_probabilities / legal.clamp_min(1e-12)[:, None, None]
             entropy = -(normalized.clamp_min(1e-12) * normalized.clamp_min(1e-12).log()).sum(dim=-1).squeeze(1)
-            losses.append(stats.loss.detach().float().cpu())
+            losses.append((stats.loss.detach().float() * tokens.shape[0]).cpu())
             forbidden_masses.append(forbidden.cpu())
             legal_masses.append(legal.cpu())
             legal_top1.append(prediction_is_legal.float().cpu())
@@ -210,7 +210,7 @@ def evaluate_language_dataset(model, dataset, batch_size: int, device, objective
         counts[value] = counts.get(value, 0) + 1
     return {
         "samples": len(top_classes),
-        "mean_negative_set_loss": float(torch.stack(losses).mean()),
+        "mean_negative_set_loss": float(torch.stack(losses).sum() / len(dataset)),
         "mean_forbidden_mass": float(forbidden_values.mean()),
         "mean_allowed_mass": float(legal_values.mean()),
         "top1_allowed_accuracy": float(top1_values.mean()),
