@@ -152,6 +152,10 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
     objective = dict(config.get("objective", {}))
     objective.setdefault("name", "negative_set_log_odds")
     seed = int(config.get("seed", 1337))
+    if str(xr.device_type()).upper() != "TPU":
+        raise RuntimeError(f"expected TPU runtime, got {xr.device_type()}")
+    if int(xr.global_runtime_device_count()) != 8:
+        raise RuntimeError(f"expected eight TPU devices, found {xr.global_runtime_device_count()}")
     rank = int(xr.global_ordinal())
     world_size = int(xr.world_size())
     if world_size != 8:
@@ -575,13 +579,9 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
 
 
 def train_tpu_language(config_path, english_dir, logic_dir, resume=None):
-    importlib.import_module("torch_xla")
-    xr = importlib.import_module("torch_xla.runtime")
+    # Do not initialize/query the XLA runtime in the parent process. Each
+    # spawned worker validates the TPU runtime after it owns its device.
     xmp = importlib.import_module("torch_xla.distributed.xla_multiprocessing")
-    if str(xr.device_type()).upper() != "TPU":
-        raise RuntimeError(f"expected TPU runtime, got {xr.device_type()}")
-    if int(xr.global_runtime_device_count()) != 8:
-        raise RuntimeError(f"expected eight TPU devices, found {xr.global_runtime_device_count()}")
     xmp.spawn(
         _worker, args=(str(config_path), str(english_dir), str(logic_dir), resume),
         nprocs=None, start_method="spawn",
