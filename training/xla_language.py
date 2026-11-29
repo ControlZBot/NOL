@@ -221,6 +221,7 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
     if not bool(torch.isfinite(preflight_stats.loss.detach()).all().item()):
         raise FloatingPointError("TPU preflight produced a non-finite loss")
     preflight_stats.loss.backward()
+    xm.reduce_gradients(optimizer)
     preflight_grads = [parameter.grad for parameter in model.parameters() if parameter.grad is not None]
     if not preflight_grads:
         raise FloatingPointError("TPU preflight produced no gradients")
@@ -319,13 +320,18 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
                 losses.append(stats.loss.detach().float())
                 negative_masses.append(stats.negative_mass.detach().float())
 
+            # Aggregate gradients across all eight replicas before clipping.
+            # Clipping each replica independently and then averaging would
+            # produce a different, data-order-dependent effective update.
+            xm.reduce_gradients(optimizer)
             clipping = clip_gradients_(
                 model.parameters(), mode=clip_mode, max_norm=grad_clip,
                 agc_clip_factor=grad_clip, eps=clip_eps, skip_1d=skip_1d,
             )
             if not math.isfinite(clipping["pre_clip_global_norm"]) or clipping["pre_clip_global_norm"] <= 0:
-                raise FloatingPointError(f"invalid gradient norm at step {step}")
-            xm.optimizer_step(optimizer, barrier=True)
+                raise FloatingPointError(f"invalid global gradient norm at step {step}")
+            optimizer.step()
+            xm.mark_step()
             step_seconds = max(time.monotonic() - step_started, 1e-9)
             elapsed_seconds = max(time.monotonic() - started, 1e-9)
             global_batch_size = batch_size * accumulation * world_size
