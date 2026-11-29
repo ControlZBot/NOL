@@ -10,7 +10,7 @@ The corpus importer is tools/import_wikitext103.py. It groups article text into 
 - ATTRIBUTION.txt — dataset and source attribution;
 - import_report.json — counts and byte size.
 
-This output is not training-ready. An adult reviewer must review the exact dataset card and licensing terms for Romania/EU, then complete every row in sources.csv. The strict source-manifest validator rejects not_reviewed and blank review fields. Do not edit the status to approved without a real review.
+This output is not training-ready. An adult reviewer must review the exact dataset card and licensing terms for Romania/EU, then complete every row in sources.csv with the exact license name, substantive review notes, and a link to the reviewed license/source terms, in addition to the reviewer role, date, and Romania/EU jurisdiction. The strict source-manifest validator rejects not_reviewed and blank review fields. Do not edit the status to approved without a real review.
 
 The source is derived from Wikipedia and includes encyclopedic content, not just conversational prose. That is a deliberate starter corpus trade-off: it provides substantial, varied English text, but does not represent every style of everyday English. The first run should not be described as broad English mastery.
 
