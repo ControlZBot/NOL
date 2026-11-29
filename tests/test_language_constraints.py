@@ -16,6 +16,7 @@ def test_normalization_preserves_case_and_repairs_wikitext_artifacts():
     assert result == b'"Hello"-world...'
     repaired = normalize_english(b"word @-@ word -LRB-hello-RRB- &amp; <unk>")
     assert repaired == b"word - word (hello) &"
+    assert normalize_english("Beyoncé café".encode("utf-8")) == b"Beyonce cafe"
 
 
 def test_trie_allowed_sets_are_contextual():
