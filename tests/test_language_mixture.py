@@ -35,3 +35,38 @@ def test_mixture_uses_every_logic_example_even_when_logic_set_is_larger():
     values = [mixed[index][0] for index in range(len(mixed))]
     assert values.count("logic") == 20
     assert values.count("english") == 380
+
+
+
+def test_language_evaluator_reports_allowed_and_forbidden_mass():
+    import torch
+    from torch import nn
+    from training.language import evaluate_language_dataset
+
+    class TinyConstraintDataset(Dataset):
+        def __len__(self):
+            return 4
+
+        def __getitem__(self, index):
+            tokens = torch.tensor([256, 32, 97, 98], dtype=torch.long)
+            negative_ids = torch.tensor([[1, 2]], dtype=torch.long)
+            negative_mask = torch.tensor([[True, True]], dtype=torch.bool)
+            return tokens, negative_ids, negative_mask
+
+    class UniformModel(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.bias = nn.Parameter(torch.zeros(256))
+
+        def forward(self, tokens):
+            return self.bias.view(1, 1, 256).expand(tokens.shape[0], tokens.shape[1], 256)
+
+    model = UniformModel()
+    metrics = evaluate_language_dataset(
+        model, TinyConstraintDataset(), batch_size=2, device=torch.device("cpu"),
+        objective_config={"name": "negative_set_log_odds", "mass_budget": 0.01},
+    )
+    assert metrics["samples"] == 4
+    assert abs(metrics["mean_forbidden_mass"] + metrics["mean_allowed_mass"] - 1.0) < 1e-6
+    assert metrics["top1_allowed_accuracy"] == 1.0
+    assert metrics["unique_top1_bytes"] == 1
