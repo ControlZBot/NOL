@@ -15,7 +15,7 @@ from training.procedural import ProceduralNegativeDataset
 class EnglishNegativeDataset(Dataset):
     """Memory-mapped English byte contexts and sparse forbidden-byte sets."""
 
-    def __init__(self, data_dir: str | Path, split: str):
+    def __init__(self, data_dir: str | Path, split: str, *, validate_metadata: bool = True):
         root = Path(data_dir)
         manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
         if manifest.get("format") != "nol_english_negative_v1":
@@ -85,42 +85,51 @@ class EnglishNegativeDataset(Dataset):
             raise ValueError(f"English negative mask mismatch in {split}")
         if self.tokens.dtype != np.uint16 or self.ids.dtype != np.uint16 or self.mask.dtype != np.bool_:
             raise TypeError(f"English array dtype mismatch in {split}")
-        if not np.all(self.tokens[:, 0] == 256) or np.any(self.tokens[:, 1:] > 255):
-            raise ValueError(f"invalid byte/BOS encoding in English split {split}")
-        if not np.all(self.mask.any(axis=-1)):
-            raise ValueError(f"English rows without negative labels in {split}")
-        selected = self.ids[self.mask]
-        if selected.size and (selected.min() < 0 or selected.max() > 255):
-            raise ValueError(f"English negative byte outside output vocabulary in {split}")
+        # Validate large memory-mapped arrays in bounded chunks. Avoid advanced
+        # indexing the entire sparse-negative tensor, which would allocate a
+        # several-hundred-MB temporary in every TPU worker process.
+        for start in range(0, count, 8192):
+            end = min(count, start + 8192)
+            token_chunk = self.tokens[start:end]
+            ids_chunk = self.ids[start:end]
+            mask_chunk = self.mask[start:end]
+            if not np.all(token_chunk[:, 0] == 256) or np.any(token_chunk[:, 1:] > 255):
+                raise ValueError(f"invalid byte/BOS encoding in English split {split}")
+            if not np.all(mask_chunk.any(axis=-1)):
+                raise ValueError(f"English rows without negative labels in {split}")
+            selected = ids_chunk[mask_chunk]
+            if selected.size and (selected.min() < 0 or selected.max() > 255):
+                raise ValueError(f"English negative byte outside output vocabulary in {split}")
 
-        metadata_path = root / summary["metadata_file"]
-        source_by_path = {row["path"]: row["sha256"] for row in source_rows}
-        allowed_sources = split_sets[split]
-        metadata_count = 0
-        with metadata_path.open("r", encoding="utf-8") as handle:
-            for index, line in enumerate(handle):
-                if not line.strip():
-                    continue
-                record = json.loads(line)
-                metadata_count += 1
-                if record.get("split") != split or record.get("row") != index:
-                    raise ValueError(f"English metadata row identity mismatch in {split}")
-                source_path = record.get("source_path")
-                if source_path not in allowed_sources:
-                    raise ValueError(f"English sample uses a document outside {split}")
-                if record.get("source_sha256") != source_by_path.get(source_path):
-                    raise ValueError(f"English sample source hash mismatch in {split}")
-                if "target_byte" in record or "observed_byte" in record:
-                    raise ValueError("English metadata must not contain positive next-byte targets")
-                if int(record.get("negative_byte_count", -1)) != int(self.mask[index].sum()):
-                    raise ValueError(f"English negative-label count mismatch in {split} row {index}")
-                if int(record.get("allowed_byte_count", -1)) + int(self.mask[index].sum()) != 256:
-                    raise ValueError(f"English allowed/forbidden byte partition mismatch in {split} row {index}")
-                active_ids = self.ids[index][self.mask[index]]
-                if len(np.unique(active_ids)) != len(active_ids):
-                    raise ValueError(f"duplicate forbidden byte IDs in {split} row {index}")
-        if metadata_count != count:
-            raise ValueError(f"English metadata row count mismatch in {split}")
+        if validate_metadata:
+            metadata_path = root / summary["metadata_file"]
+            source_by_path = {row["path"]: row["sha256"] for row in source_rows}
+            allowed_sources = split_sets[split]
+            metadata_count = 0
+            with metadata_path.open("r", encoding="utf-8") as handle:
+                for index, line in enumerate(handle):
+                    if not line.strip():
+                        continue
+                    record = json.loads(line)
+                    metadata_count += 1
+                    if record.get("split") != split or record.get("row") != index:
+                        raise ValueError(f"English metadata row identity mismatch in {split}")
+                    source_path = record.get("source_path")
+                    if source_path not in allowed_sources:
+                        raise ValueError(f"English sample uses a document outside {split}")
+                    if record.get("source_sha256") != source_by_path.get(source_path):
+                        raise ValueError(f"English sample source hash mismatch in {split}")
+                    if "target_byte" in record or "observed_byte" in record:
+                        raise ValueError("English metadata must not contain positive next-byte targets")
+                    if int(record.get("negative_byte_count", -1)) != int(self.mask[index].sum()):
+                        raise ValueError(f"English negative-label count mismatch in {split} row {index}")
+                    if int(record.get("allowed_byte_count", -1)) + int(self.mask[index].sum()) != 256:
+                        raise ValueError(f"English allowed/forbidden byte partition mismatch in {split} row {index}")
+                    active_ids = self.ids[index][self.mask[index]]
+                    if len(np.unique(active_ids)) != len(active_ids):
+                        raise ValueError(f"duplicate forbidden byte IDs in {split} row {index}")
+            if metadata_count != count:
+                raise ValueError(f"English metadata row count mismatch in {split}")
         self.split = split
 
     def __len__(self):
