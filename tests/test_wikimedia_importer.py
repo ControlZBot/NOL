@@ -70,3 +70,11 @@ def test_wikimedia_import_writes_unreviewed_shards_and_full_article_ledger(tmp_p
     with (tmp_path / "corpus" / "article_attribution.csv").open(encoding="utf-8", newline="") as handle:
         attribution = list(csv.DictReader(handle))
     assert len(attribution) == report["articles_imported"]
+
+
+def test_wikimedia_markup_cleanup_preserves_paragraph_boundaries():
+    from tools.import_wikimedia_wikipedia import clean_wikipedia_text
+    cleaned = clean_wikipedia_text("First paragraph.\\n\\nSecond paragraph.")
+    assert "First paragraph." in cleaned
+    assert "Second paragraph." in cleaned
+    assert "\\n\\n" in cleaned
