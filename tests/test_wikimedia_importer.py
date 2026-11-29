@@ -48,7 +48,7 @@ def test_wikimedia_import_writes_unreviewed_shards_and_full_article_ledger(tmp_p
             "id": str(index),
             "title": f"English article {index}",
             "url": f"https://en.wikipedia.org/wiki/English_article_{index}",
-            "text": "A varied English article body with words and punctuation. " * 24,
+            "text": f"Article number {index}. " + ("A varied English article body with words and punctuation. " * 24),
         }
         for index in range(40)
     ]
