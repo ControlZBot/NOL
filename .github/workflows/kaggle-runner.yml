@@ -364,7 +364,6 @@ jobs:
               "is_private": "true",
               "enable_gpu": "false" if mode in {"tpu_train", "language_train", "prepare_corpus"} else "true",
               "enable_tpu": "true" if mode in {"tpu_train", "language_train"} else "false",
-              "machine_shape": "TpuV5E8" if mode in {"tpu_train", "language_train"} else ("" if mode == "prepare_corpus" else "NvidiaTeslaT4"),
               "docker_image_pinning_type": "latest",
               "enable_internet": "true",
               "dataset_sources": datasets,
@@ -372,6 +371,10 @@ jobs:
               "kernel_sources": [],
               "model_sources": []
           }
+          if mode in {"tpu_train", "language_train"}:
+              metadata["machine_shape"] = "TpuV5E8"
+          elif mode != "prepare_corpus":
+              metadata["machine_shape"] = "NvidiaTeslaT4"
           with open("kaggle-kernel/kernel-metadata.json", "w", encoding="utf-8") as f:
               json.dump(metadata, f, indent=2)
           PY
