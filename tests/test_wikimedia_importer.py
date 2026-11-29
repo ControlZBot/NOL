@@ -61,7 +61,7 @@ def test_wikimedia_import_writes_unreviewed_shards_and_full_article_ledger(tmp_p
         tmp_path / "corpus", target_bytes=target_bytes, shard_bytes=1,
         min_article_bytes=256,
     )
-    assert report["raw_text_bytes"] >= 36_000
+    assert report["raw_text_bytes"] >= target_bytes
     assert report["source_shards"] >= 30
     assert report["rights_status"] == "not_reviewed"
     with (tmp_path / "corpus" / "sources.csv").open(encoding="utf-8", newline="") as handle:
