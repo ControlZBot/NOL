@@ -80,4 +80,5 @@ def test_language_training_mode_is_explicitly_gated_and_detached():
     assert "logic_prepared_file_sha256" in trainer
     assert "preflight[.]json" in source
     assert "prepare_wikitext103_corpus.ipynb" in source
-    assert '"" if mode == "prepare_corpus" else "NvidiaTeslaT4"' in source
+    assert 'elif mode != "prepare_corpus":' in source
+    assert 'metadata["machine_shape"] = "NvidiaTeslaT4"' in source
