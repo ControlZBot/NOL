@@ -25,6 +25,10 @@ def test_trie_allowed_sets_are_contextual():
     assert kind_end == "word_end_or_extension"
     assert ord(" ") in allowed_end
     assert ord("x") not in allowed_end
+    allowed_start, start_kind = allowed_next_bytes(b"the ", trie)
+    assert start_kind == "word_start"
+    assert ord("a") in allowed_start and ord("!") in allowed_start
+    assert 0 not in allowed_start
 
 
 def _write_fixture(root: Path):
@@ -66,6 +70,12 @@ def test_builder_writes_auditable_negative_only_arrays(tmp_path):
         rows = [json.loads(line) for line in (out / summary["metadata_file"]).read_text().splitlines()]
         assert len(rows) == summary["samples"]
         assert all("target_byte" not in row for row in rows)
+    from training.language import EnglishNegativeDataset
+    dataset = EnglishNegativeDataset(out, split)
+    assert len(dataset) == summary["samples"]
+    tokens, negative_ids, negative_mask = dataset[0]
+    assert tokens.shape == (SEQUENCE_BYTES,)
+    assert negative_ids.shape == negative_mask.shape
 
 
 def test_manifest_rejects_unreviewed_sources(tmp_path):
