@@ -25,7 +25,7 @@ This signal is intentionally limited:
 - it does not teach word frequency, full syntax, meaning, factual correctness, or discourse;
 - a lexicon-derived allowed set is not a semantic oracle.
 
-The data builder uses one sampled context per approximately 1024 source bytes, yielding a manageable number of full-context examples rather than materializing every overlapping window.
+The data builder uses one sampled context per approximately 512 source bytes, yielding roughly one million examples from a half-gigabyte source while avoiding every-overlapping-window expansion. It reports how many contexts have a single permitted byte versus multiple permitted bytes; only the former identify an exact next byte by exclusion.
 
 ## Logic constraints
 
