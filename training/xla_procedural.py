@@ -245,7 +245,7 @@ def _worker(index, config_path, data_dir, resume_path):
                 group["lr"] = lr * float(group.get("lr_multiplier", 1.0))
             optimizer.zero_grad(set_to_none=True)
             loss_values, forbidden_values, active_values = [], [], []
-            for tokens, negative_ids, negative_mask in micro_batches:
+            torch.manual_seed(seed + 100003 * (rank + 1) + step)\n            for tokens, negative_ids, negative_mask in micro_batches:
                 tokens = tokens.to(device)
                 negative_ids = negative_ids.to(device)
                 negative_mask = negative_mask.to(device)
@@ -339,18 +339,18 @@ def _worker(index, config_path, data_dir, resume_path):
                     break
 
         _write_checkpoint(
-            output_dir / "checkpoint_final.pt", model, optimizer,
-            step - 1, epoch, batch_offset, config, seed, contract_hash, xm,
-        )
-        _write_checkpoint(
             output_dir / "checkpoint_latest.pt", model, optimizer,
             step - 1, epoch, batch_offset, config, seed, contract_hash, xm,
         )
-        final_metrics = {
-            "validation": evaluate_procedural(model, validation, batch_size, device, mass_budget=mass_budget, objective_config=objective),
-            "test_in_distribution": evaluate_procedural(model, test, batch_size, device, mass_budget=mass_budget, objective_config=objective),
-            "test_held_out_rules": evaluate_procedural(model, held_out, batch_size, device, mass_budget=mass_budget, objective_config=objective),
-        }
+        xm.rendezvous("nol-final-evaluation-before")
+        final_metrics = None
+        if rank == 0:
+            final_metrics = {
+                "validation": evaluate_procedural(model, validation, batch_size, device, mass_budget=mass_budget, objective_config=objective),
+                "test_in_distribution": evaluate_procedural(model, test, batch_size, device, mass_budget=mass_budget, objective_config=objective),
+                "test_held_out_rules": evaluate_procedural(model, held_out, batch_size, device, mass_budget=mass_budget, objective_config=objective),
+            }
+        xm.rendezvous("nol-final-evaluation-after")
         if rank == 0:
             report = {
                 "status": "completed", "stop_reason": stop_reason,
