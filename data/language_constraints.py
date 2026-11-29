@@ -189,7 +189,8 @@ def _write_split(output_dir: Path, split_name: str, documents, trie, *,
     rng = random.Random(seed)
     order = list(documents)
     rng.shuffle(order)
-    row, skipped = 0, 0
+    row, skipped, single_allowed = 0, 0, 0
+    allowed_size_histogram = {}
     with metadata_path.open("w", encoding="utf-8") as handle:
         for document in order:
             raw = document["bytes"]
@@ -206,6 +207,10 @@ def _write_split(output_dir: Path, split_name: str, documents, trie, *,
                 if observed_byte not in allowed:
                     skipped += 1
                     continue
+                allowed_size = len(allowed)
+                allowed_size_histogram[str(allowed_size)] = allowed_size_histogram.get(str(allowed_size), 0) + 1
+                if allowed_size == 1:
+                    single_allowed += 1
                 forbidden = [value for value in range(256) if value not in allowed]
                 if not forbidden or len(forbidden) > NEGATIVE_WIDTH:
                     skipped += 1
@@ -238,6 +243,9 @@ def _write_split(output_dir: Path, split_name: str, documents, trie, *,
         raise ValueError(f"split {split_name} produced no valid trie constraints")
     return {
         "samples": row, "capacity": capacity, "skipped_candidates": skipped,
+        "single_allowed_samples": single_allowed,
+        "ambiguous_allowed_samples": row - single_allowed,
+        "allowed_byte_count_histogram": allowed_size_histogram,
         "tokens_file": f"tokens_{split_name}.npy",
         "negative_ids_file": f"negative_class_ids_{split_name}.npy",
         "negative_mask_file": f"negative_id_mask_{split_name}.npy",
@@ -293,6 +301,8 @@ def build_dataset(input_dir, source_manifest, output_dir, *, stride=1024,
             "optimizer_receives_positive_targets": False,
             "optimizer_receives_clean_next_byte": False,
             "negative_labels": "complement of lexicon-trie permitted next-byte set",
+            "single_allowed_rows": "the permitted set has one byte, so exclusion identifies that byte without a positive target",
+            "ambiguous_allowed_rows": "the permitted set has multiple bytes; their relative preference is not specified by this objective",
             "limitations": [
                 "lexicon spelling and word-boundary constraints only",
                 "not a complete English grammar",
