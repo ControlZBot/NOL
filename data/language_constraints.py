@@ -152,9 +152,14 @@ def allowed_next_bytes(context: bytes, trie):
         allowed = {byte for byte in node if isinstance(byte, int)}
         return (allowed, "word_interior") if allowed else None
     if context and context[-1] in BOUNDARY_BYTES:
-        # A boundary can be followed by letters, digits, punctuation, or
-        # whitespace. Keep the entire printable ASCII set permitted here.
-        return set(range(32, 127)) | {9, 10, 13}, "word_start"
+        # At a word boundary, permit starts represented in the training
+        # lexicon plus ordinary digits, punctuation, and whitespace. This
+        # excludes arbitrary symbols without declaring unseen word suffixes
+        # invalid inside an otherwise known word.
+        lexical_starts = {byte for byte in trie if isinstance(byte, int)}
+        lexical_starts.update(byte for byte in b"0123456789")
+        lexical_starts.update(BOUNDARY_BYTES)
+        return lexical_starts, "word_start"
     return None
 
 
