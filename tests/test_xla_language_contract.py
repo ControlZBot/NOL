@@ -54,6 +54,8 @@ def test_language_tpu_profile_uses_1024_byte_context_and_eight_core_budget():
     assert 'while step < max_steps and elapsed_total() < wallclock_seconds:' in trainer
     assert '"final_checkpoint": final_metrics' in trainer
     assert '"best_validation_checkpoint": best_checkpoint_metrics' in trainer
+    assert "def bounded_eval_subset(dataset):" in trainer
+    assert '"max_samples_per_split": eval_sample_limit' in trainer
 
 
 def test_language_and_corpus_preparation_notebooks_compile():
@@ -85,6 +87,10 @@ def test_language_training_mode_is_explicitly_gated_and_detached():
     assert "logic_prepared_file_sha256" in trainer
     assert "preflight[.]json" in source
     assert "prepare_wikitext103_corpus.ipynb" in source
+    prep = json.loads((ROOT / "notebooks/prepare_wikitext103_corpus.ipynb").read_text(encoding="utf-8"))
+    prep_source = "".join(prep["cells"][1]["source"])
+    assert "article_title_hashes" in prep_source
+    assert '"license_name": ""' in prep_source
     assert 'elif mode != "prepare_corpus":' in source
     assert 'metadata["machine_shape"] = "NvidiaTeslaT4"' in source
 
