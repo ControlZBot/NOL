@@ -316,6 +316,19 @@ def build_dataset(input_dir, source_manifest, output_dir, *, stride=1024,
                 hashes = json.loads(raw_hashes)
             except json.JSONDecodeError as exc:
                 raise ValueError(f"invalid article_title_hashes JSON for {document['path']}") from exc
+            raw_titles = document["provenance"].get("article_titles", "")
+            raw_urls = document["provenance"].get("article_urls", "")
+            try:
+                titles = json.loads(raw_titles)
+                article_urls = json.loads(raw_urls)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"invalid article attribution JSON for {document['path']}") from exc
+            if not isinstance(titles, list) or not isinstance(article_urls, list):
+                raise ValueError(f"invalid article attribution lists for {document['path']}")
+            if len(titles) != len(hashes) or len(article_urls) != len(hashes):
+                raise ValueError(f"article attribution count mismatch for {document['path']}")
+            if any(not isinstance(url, str) or not url.startswith("https://en.wikipedia.org/wiki/") for url in article_urls):
+                raise ValueError(f"invalid per-article Wikipedia URL for {document['path']}")
             if not isinstance(hashes, list) or not hashes or any(
                 not isinstance(value, str) or len(value) != 64
                 or any(character not in "0123456789abcdef" for character in value.lower())
@@ -376,6 +389,8 @@ def build_dataset(input_dir, source_manifest, output_dir, *, stride=1024,
                 "dataset_revision": doc["provenance"].get("dataset_revision", ""),
                 "article_count": int(doc["provenance"].get("article_count", 0) or 0),
                 "article_title_hashes": json.loads(doc["provenance"].get("article_title_hashes", "[]") or "[]"),
+                "article_titles": json.loads(doc["provenance"].get("article_titles", "[]") or "[]"),
+                "article_urls": json.loads(doc["provenance"].get("article_urls", "[]") or "[]"),
                 "source_url": doc["provenance"]["source_url"],
                 "accessed_on": doc["provenance"]["accessed_on"],
                 "rights_status": doc["provenance"]["rights_status"],
