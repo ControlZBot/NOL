@@ -264,7 +264,8 @@ def _worker(index, config_path, data_dir, resume_path):
                 group["lr"] = lr * float(group.get("lr_multiplier", 1.0))
             optimizer.zero_grad(set_to_none=True)
             loss_values, forbidden_values, active_values = [], [], []
-            torch.manual_seed(seed + 100003 * (rank + 1) + step)\n            for tokens, negative_ids, negative_mask in micro_batches:
+            torch.manual_seed(seed + 100003 * (rank + 1) + step)
+            for tokens, negative_ids, negative_mask in micro_batches:
                 tokens = tokens.to(device)
                 negative_ids = negative_ids.to(device)
                 negative_mask = negative_mask.to(device)
