@@ -61,7 +61,7 @@ def test_language_tpu_profile_uses_1024_byte_context_and_eight_core_budget():
     assert '"final_checkpoint": final_metrics' in trainer
     assert '"best_validation_checkpoint": best_checkpoint_metrics' in trainer
     assert "def bounded_eval_subset(dataset):" in trainer
-    assert '"max_samples_per_split": eval_sample_limit' in trainer
+    assert "count = min(len(dataset), eval_sample_limit)" in trainer
 
 
 def test_language_and_corpus_preparation_notebooks_compile():
