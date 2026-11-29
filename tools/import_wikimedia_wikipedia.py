@@ -32,8 +32,6 @@ def article_identity(title: str, url: str) -> tuple[str, str, str]:
         url = "https://en.wikipedia.org/wiki/" + quote(title.replace(" ", "_"), safe="()_")
     digest = hashlib.sha256(title.casefold().encode("utf-8")).hexdigest()
     return title, url, digest
-    digest = hashlib.sha256(title.casefold().encode("utf-8")).hexdigest()
-    return title, url, digest
 
 
 def clean_wikipedia_text(raw_text: str) -> str:
