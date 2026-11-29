@@ -50,7 +50,7 @@ data:
   min_word_frequency: 1
   min_document_bytes: 2048
   min_source_documents: 30
-  english_per_logic: 99
+  english_per_logic: 19
   logic_state_count: 32
   logic_per_rule: 96
   logic_train_per_rule: 256
