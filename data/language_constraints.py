@@ -37,7 +37,7 @@ def normalize_english(raw: bytes) -> bytes:
     for old, new in replacements.items():
         text = text.replace(old, new)
     text = "".join(ch if ord(ch) < 128 else " " for ch in text)
-    text = re.sub(r"[^a-z0-9\s.,!?;:'\"()\[\]{}:-]", " ", text)
+    text = re.sub(r"[^A-Za-z0-9\s.,!?;:'\"()\[\]{}:-]", " ", text)
     text = re.sub(r"[ \t]+", " ", text)
     return text.encode("ascii", errors="strict")
 
