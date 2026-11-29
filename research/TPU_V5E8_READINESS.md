@@ -1,61 +1,36 @@
 # TPU v5e-8 readiness for NOL
 
-**Status: not yet runnable through the current NOL trainer.** This is an engineering
-compatibility gate, not a model-quality gate. No TPU job has been launched.
+**Status: TPU training code is implemented; actual TPU execution is not yet validated.** No TPU training job has been launched.
 
-## Hardware reality
+## Implemented code path
 
-A TPU v5e chip is specified at up to 197 BF16 TFLOPs with 16 GiB HBM. An eight-chip
-host therefore has substantial aggregate compute and memory, but those peak BF16
-figures are not directly comparable to a Tesla T4's FP32 throughput. They do not
-predict NOL's end-to-end speed.
+The English + logic profile uses `training/xla_language.py` and
+`configs/run37_english_logic_tpu_v5e8.yaml`. The implementation includes:
 
-NOL's field network uses depthwise causal convolutions, cumulative-sum prefix
-memory, gating, normalization, and a custom subtractive stream. Its performance
-will depend on which operations compile efficiently, precision behavior, input
-pipeline cost, and whether eight-way data parallelism is actually used. A model
-that fits on one accelerator does not automatically become eight times faster
-when replicated across eight devices.
+- eight-replica PyTorch/XLA worker spawning and an explicit v5e-8 world-size check;
+- identical model initialization across replicas before rank-specific random streams;
+- distributed gradient reduction before adaptive clipping;
+- XLA-resident clipping and finite-loss checks;
+- BF16 autocast, bounded evaluation and a cumulative wall-clock budget;
+- checkpoint contracts tied to config and dataset hashes, plus latest, best-validation and final checkpoint outputs;
+- a CPU contract test suite and a Kaggle TPU notebook/workflow mode.
 
-## Current repository blockers
+These are code-level contracts, not evidence that the TPU runtime compiles or executes every operation correctly.
 
-The validated procedural training path currently chooses CUDA when available
-and otherwise CPU. It does not initialize an XLA device, launch one worker per
-TPU core, synchronize distributed gradients, or aggregate distributed metrics.
-The existing training workflow and Run #35 results are single-T4 CUDA results.
-The TPU profile work in the repository is bring-up only, not a validated v5e-8
-training implementation.
+## Required hardware validation
 
-Consequently, running the existing command in a TPU notebook would not establish
-that the model trained on the TPU. It could fall back to CPU or fail before the
-first update.
+1. Confirm the Kaggle runtime exposes all eight intended TPU devices and record the exact PyTorch/XLA/runtime versions.
+2. Run a one-step forward/backward preflight on the exact model and real prepared English + logic batches.
+3. Verify replica-consistent initialization, gradient reduction and finite gradients.
+4. Measure compilation time separately from steady-state step time; record median and p90 throughput and peak memory.
+5. Exercise checkpoint save, reload and resume on all replicas, including optimizer and random state.
+6. Generate outputs from the saved checkpoint and compare against an untrained baseline.
+7. Only then authorize a bounded pilot. Do not infer throughput by multiplying a T4 result by eight.
 
-## Required preflight before a full run
+## Corpus gate
 
-1. Confirm the runtime exposes all eight intended TPU devices; record runtime,
-   framework, device topology, and versions.
-2. Run a one-process-per-device smoke test and verify an all-reduce produces the
-   same result on every worker.
-3. Run the exact NOL model forward/backward on representative sequence lengths;
-   check finite loss, finite gradients, and matching results against a CPU/CUDA
-   reference within documented tolerances.
-4. Verify the optimizer and adaptive per-parameter clipping path on the TPU
-   backend. Do not silently substitute a different clipping rule.
-5. Measure compilation time separately from steady-state step time. Benchmark
-   enough warm steps to report median and p90 throughput.
-6. Verify checkpoint save, reload, and resume across all workers, including
-   optimizer state and RNG state. Confirm only one authoritative checkpoint is
-   emitted and that it can be loaded by `tools/generate.py`.
-7. Run a short bounded training preflight, then stop and inspect logs before
-   authorizing the full training budget.
+The training notebook requires at least 1 GiB of raw English text, at least 30 reviewed source documents/shards, complete source provenance, disjoint source-item identities across splits, verified prepared-array hashes, and the logic dataset contract. The Wikimedia preparation notebook currently produces unreviewed source records; an adult/qualified reviewer must complete the rights review before the training notebook accepts the corpus.
 
 ## Decision rule
 
-Do not estimate the run duration by multiplying a T4 result by eight. Use the
-measured steady-state throughput from the exact NOL training step. If the
-distributed implementation or checkpoint recovery fails, use the already
-validated single-GPU route for a bounded diagnostic rather than treating a
-partial TPU run as a model result.
-
-A TPU v5e-8 run becomes eligible after the above preflight passes. This document
-does not claim that the current code already supports it.
+A green CPU CI run is necessary but not sufficient. The TPU path is ready for a bounded pilot only after the hardware preflight, checkpoint recovery and behavioral evaluation pass. Until then, report TPU execution as unvalidated.
