@@ -97,6 +97,7 @@ def test_language_training_mode_is_explicitly_gated_and_detached():
     prep = json.loads((ROOT / "notebooks/prepare_wikitext103_corpus.ipynb").read_text(encoding="utf-8"))
     prep_source = "".join(prep["cells"][1]["source"])
     assert "article_title_hashes" in prep_source
+    assert "article_attribution.csv" in prep_source
     assert '"license_name": ""' in prep_source
     assert 'elif mode != "prepare_corpus":' in source
     assert 'metadata["machine_shape"] = "NvidiaTeslaT4"' in source
