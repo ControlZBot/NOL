@@ -1,0 +1,50 @@
+# NOL full procedural run on Kaggle TPU v5e-8.
+# This is a rule-grounded synthetic constraint benchmark, not natural-language corpus training.
+seed: 1337
+objective:
+  name: negative_set_log_odds
+  mass_budget: 0.01
+model:
+  vocab_size: 257
+  output_vocab_size: 256
+  dim: 768
+  n_layers: 14
+  ffn_mult: 2
+  max_seq_len: 27
+  local_kernels: [3, 9, 27]
+  memory_eps: 1.0e-5
+  dropout: 0.05
+  tie_embeddings: true
+  checkpoint_layers: true
+  use_local_field: true
+  use_prefix_memory: true
+  use_inhibitory_stream: true
+  use_unified_constraint_field: true
+optimizer:
+  lr: 0.00003
+  betas: [0.9, 0.95]
+  eps: 1.0e-8
+  weight_decay: 0.001
+training:
+  batch_size: 1             # per TPU replica
+  grad_accum: 1
+  warmup_steps: 2000
+  lr_schedule: cosine
+  min_lr_ratio: 0.15
+  max_steps: 1000000         # hard upper bound; wall-clock budget stops earlier
+  wallclock_seconds: 30000   # 8h20m, leaving time for final checkpoint/export
+  save_every: 250
+  eval_every: 2000
+  full_eval_every: 10000
+  grad_clip: 0.01
+  gradient_clip_mode: adaptive
+  gradient_clip_eps: 1.0e-3
+  gradient_clip_skip_1d: true
+  precision: bf16
+  num_workers: 0
+  output_dir: /kaggle/working/nol_tpu_v5e8
+data:
+  format: procedural_sparse
+  state_count: 32
+  per_rule: 96
+  train_per_rule: 256
