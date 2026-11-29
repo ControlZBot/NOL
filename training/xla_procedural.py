@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib
 import json
 import math
 import os
@@ -52,7 +53,7 @@ def _cpu_tree(value):
 
 
 def _write_checkpoint(path, model, optimizer, step, epoch, batch_offset,
-                      config, seed, contract_hash, xm):
+                      config, seed, contract_hash, xm, final=False):
     xm.rendezvous(f"nol-checkpoint-before-{step}")
     if xm.is_master_ordinal(local=False):
         path = Path(path)
@@ -72,12 +73,17 @@ def _write_checkpoint(path, model, optimizer, step, epoch, batch_offset,
         temporary = path.with_suffix(path.suffix + ".tmp")
         torch.save(payload, temporary)
         os.replace(temporary, path)
+        if final:
+            final_path = path.parent / "checkpoint_final.pt"
+            final_tmp = final_path.with_suffix(".pt.tmp")
+            torch.save(payload, final_tmp)
+            os.replace(final_tmp, final_path)
     xm.rendezvous(f"nol-checkpoint-after-{step}")
 
 
 def _worker(index, config_path, data_dir, resume_path):
-    import torch_xla.core.xla_model as xm
-    import torch_xla.runtime as xr
+    xm = importlib.import_module("torch_xla.core.xla_model")
+    xr = importlib.import_module("torch_xla.runtime")
 
     config_path = Path(config_path)
     config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
@@ -378,6 +384,7 @@ def _worker(index, config_path, data_dir, resume_path):
         _write_checkpoint(
             output_dir / "checkpoint_latest.pt", model, optimizer,
             step - 1, epoch, batch_offset, config, seed, contract_hash, xm,
+            final=True,
         )
         xm.rendezvous("nol-final-evaluation-before")
         final_metrics = None
@@ -419,9 +426,9 @@ def _worker(index, config_path, data_dir, resume_path):
 
 def train_tpu_procedural(config_path, data_dir, resume=None):
     try:
-        import torch_xla
-        import torch_xla.runtime as xr
-        import torch_xla.distributed.xla_multiprocessing as xmp
+        importlib.import_module("torch_xla")
+        xr = importlib.import_module("torch_xla.runtime")
+        xmp = importlib.import_module("torch_xla.distributed.xla_multiprocessing")
     except Exception as exc:
         raise RuntimeError(
             "PyTorch/XLA is required. Select Kaggle TPU v5e-8 in the notebook UI."
