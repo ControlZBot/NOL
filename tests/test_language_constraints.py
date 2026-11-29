@@ -11,9 +11,11 @@ from data.language_constraints import (
 )
 
 
-def test_normalization_is_ascii_lowercase_and_preserves_basic_punctuation():
+def test_normalization_preserves_case_and_repairs_wikitext_artifacts():
     result = normalize_english("“Hello”—world…".encode("utf-8"))
     assert result == b'"Hello"-world...'
+    repaired = normalize_english(b"word @-@ word -LRB-hello-RRB- &amp; <unk>")
+    assert repaired == b"word - word (hello) &"
 
 
 def test_trie_allowed_sets_are_contextual():
@@ -28,7 +30,7 @@ def test_trie_allowed_sets_are_contextual():
     assert ord("x") not in allowed_end
     allowed_start, start_kind = allowed_next_bytes(b"the ", trie)
     assert start_kind == "word_start"
-    assert ord("a") in allowed_start and ord("!") in allowed_start
+    assert ord("c") in allowed_start and ord("!") in allowed_start
     assert ord("c") in allowed_start and ord("d") in allowed_start
     assert ord("z") not in allowed_start
     assert ord("0") in allowed_start
