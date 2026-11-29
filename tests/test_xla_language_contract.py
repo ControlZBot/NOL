@@ -15,6 +15,7 @@ def test_language_trainer_and_data_modules_compile_without_eager_xla_import():
         "data/language_constraints.py",
         "tools/import_wikitext103.py",
         "tools/import_gutenberg_corpus.py",
+        "tools/import_wikimedia_wikipedia.py",
     ):
         source = (ROOT / relative).read_text(encoding="utf-8")
         compile(source, relative, "exec")
@@ -70,6 +71,7 @@ def test_language_and_corpus_preparation_notebooks_compile():
     for relative in (
         "notebooks/kaggle_english_logic_tpu_v5e8.ipynb",
         "notebooks/prepare_wikitext103_corpus.ipynb",
+        "notebooks/prepare_wikimedia_english_corpus.ipynb",
     ):
         notebook = json.loads((ROOT / relative).read_text(encoding="utf-8"))
         assert notebook["nbformat"] == 4
@@ -95,7 +97,7 @@ def test_language_training_mode_is_explicitly_gated_and_detached():
     trainer = (ROOT / "training/xla_language.py").read_text(encoding="utf-8")
     assert "logic_prepared_file_sha256" in trainer
     assert "preflight[.]json" in source
-    assert "prepare_wikitext103_corpus.ipynb" in source
+    assert "prepare_wikimedia_english_corpus.ipynb" in source
     assert "Corpus is below the required 1 GiB target" in source
     assert "proceeding at the configured minimum" not in source
     prep = json.loads((ROOT / "notebooks/prepare_wikitext103_corpus.ipynb").read_text(encoding="utf-8"))
