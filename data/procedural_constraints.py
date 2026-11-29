@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Iterable
 
-SYMBOLS = "ABCDEFGHIJKLMNOP"
+SYMBOLS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef"
 
 
 @dataclass(frozen=True)
@@ -138,7 +138,7 @@ def verify_negative_labels(
     return all(int(candidate) not in allowed for candidate in forbidden_states)
 
 
-def _rule_splits() -> dict[str, list[TransitionRules]]:
+def _rule_splits(state_count: int = 16) -> dict[str, list[TransitionRules]]:
     """Return a balanced compositional split for Run #32.
 
     The same 15 primitive step values (1..15) occur in both train and held-out
@@ -204,8 +204,8 @@ def _rule_splits() -> dict[str, list[TransitionRules]]:
     if held_out_counts != expected_held_out:
         raise RuntimeError("held-out rule pairs are not parity balanced")
 
-    seen_rules = [TransitionRules(16, pair) for pair in seen_pairs]
-    held_out_rules = [TransitionRules(16, pair) for pair in held_out_pairs]
+    seen_rules = [TransitionRules(state_count, pair) for pair in seen_pairs]
+    held_out_rules = [TransitionRules(state_count, pair) for pair in held_out_pairs]
     return {
         "train": seen_rules,
         "validation": seen_rules,
@@ -215,7 +215,8 @@ def _rule_splits() -> dict[str, list[TransitionRules]]:
 
 
 def generate_tasks(
-    *, seed: int = 1337, per_rule: int = 12, train_per_rule: int | None = None
+    *, seed: int = 1337, per_rule: int = 12,
+    train_per_rule: int | None = None, state_count: int = 16,
 ) -> dict[str, list[ConstraintTask]]:
     """Generate disjoint splits, optionally giving training more unique contexts.
 
@@ -223,6 +224,11 @@ def generate_tasks(
     compatibility. ``train_per_rule`` can increase only the optimizer's unique
     examples, without duplicating evaluation contexts or changing the task.
     """
+    if isinstance(state_count, bool) or int(state_count) != state_count:
+        raise ValueError("state_count must be an integer")
+    state_count = int(state_count)
+    if not 2 <= state_count <= len(SYMBOLS):
+        raise ValueError(f"state_count must be between 2 and {len(SYMBOLS)}")
     if per_rule < 1:
         raise ValueError("per_rule must be positive")
     if train_per_rule is None:
@@ -233,7 +239,7 @@ def generate_tasks(
     result: dict[str, list[ConstraintTask]] = {
         "train": [], "validation": [], "test": [], "held_out_test": []
     }
-    split_rules = _rule_splits()
+    split_rules = _rule_splits(state_count)
     # Generate a single shuffled pool of distinct (start, goal) contexts per
     # rule signature, then allocate disjoint slices to train/validation/test.
     # The earlier independent random sampling could silently duplicate most
@@ -306,22 +312,31 @@ def generate_tasks(
 
 def write_dataset(
     output_dir: str | Path, *, seed: int = 1337, per_rule: int = 12,
-    train_per_rule: int | None = None,
+    train_per_rule: int | None = None, state_count: int = 16,
 ) -> dict:
     import numpy as np
 
     root = Path(output_dir)
     root.mkdir(parents=True, exist_ok=True)
     tasks = generate_tasks(
-        seed=seed, per_rule=per_rule, train_per_rule=train_per_rule
+        seed=seed, per_rule=per_rule, train_per_rule=train_per_rule,
+        state_count=state_count,
     )
     summary = {
-        "version": "procedural-goal-constraints-v3-rule-generalization",
+        "version": (
+            "procedural-goal-constraints-v4-state-space-scaling"
+            if state_count != 16 else
+            "procedural-goal-constraints-v3-rule-generalization"
+        ),
         "seed": seed,
         "input_vocab_size": 257,
         "output_vocab_size": 256,
-        "experiment_profile": "run32_balanced_rule_composition_v1",
-        "state_count": 16,
+        "experiment_profile": (
+            "run35_state32_rule_composition_v1"
+            if state_count == 32 else
+            "run32_balanced_rule_composition_v1"
+        ),
+        "state_count": state_count,
         "primitive_step_values": list(range(1, 16)),
         "splits": {},
     }
@@ -422,6 +437,7 @@ def main() -> None:
     parser.add_argument("--output_dir", required=True)
     parser.add_argument("--seed", type=int, default=1337)
     parser.add_argument("--per_rule", type=int, default=12)
+    parser.add_argument("--state_count", type=int, default=16)
     parser.add_argument(
         "--train_per_rule", type=int, default=None,
         help="Optional larger number of unique optimizer examples per seen rule pair.",
@@ -429,7 +445,7 @@ def main() -> None:
     args = parser.parse_args()
     print(json.dumps(write_dataset(
         args.output_dir, seed=args.seed, per_rule=args.per_rule,
-        train_per_rule=args.train_per_rule,
+        train_per_rule=args.train_per_rule, state_count=args.state_count,
     ), indent=2))
 
 
