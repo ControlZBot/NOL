@@ -78,3 +78,8 @@ def test_wikimedia_markup_cleanup_preserves_paragraph_boundaries():
     assert "First paragraph." in cleaned
     assert "Second paragraph." in cleaned
     assert "\\n\\n" in cleaned
+
+
+def test_wikimedia_article_identity_rejects_non_wikipedia_hosts():
+    _, url, _ = article_identity("Example", "https://wikipedia.org.evil.example/wiki/Example")
+    assert url == "https://en.wikipedia.org/wiki/Example"
