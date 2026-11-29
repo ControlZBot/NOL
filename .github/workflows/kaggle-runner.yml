@@ -447,7 +447,7 @@ jobs:
           downloaded = api.kernels_output(
               kernel_id,
               path="kaggle-output",
-              file_pattern=r"(checkpoint_latest[.]pt|checkpoint_best_validation[.]pt|checkpoint_final[.]pt|preflight[.]json|test_report[.]json|metrics[.]jsonl|run_metadata[.]json|best_validation[.]json|evaluation_step_[0-9]+[.]json|data_contract[.]json|manifest[.]json|dataset_manifest[.]json|english_dataset_manifest[.]json|logic_dataset_manifest[.]json|dataset_sha256[.]json|dataset_snapshot[.]zip|english_dataset_snapshot[.]zip|logic_dataset_snapshot[.]zip|nol_wikitext103_template[.]zip|source_corpus_bytes[.]json|sources[.]csv|ATTRIBUTION[.]txt|import_report[.]json|BUILD_INFO[.]json|behavioral_probe[.]json|config_used[.]yaml|per_rule_curves[.](json|csv))$",
+              file_pattern=r"(checkpoint_latest[.]pt|checkpoint_best_validation[.]pt|checkpoint_final[.]pt|preflight[.]json|test_report[.]json|metrics[.]jsonl|run_metadata[.]json|best_validation[.]json|evaluation_step_[0-9]+[.]json|data_contract[.]json|manifest[.]json|dataset_manifest[.]json|english_dataset_manifest[.]json|logic_dataset_manifest[.]json|dataset_sha256[.]json|dataset_snapshot[.]zip|english_dataset_snapshot[.]zip|logic_dataset_snapshot[.]zip|nol_wikitext103_template[.]zip|source_corpus_bytes[.]json|sources[.]csv|article_attribution[.]csv|ATTRIBUTION[.]txt|import_report[.]json|BUILD_INFO[.]json|behavioral_probe[.]json|config_used[.]yaml|per_rule_curves[.](json|csv))$",
               quiet=False,
           )
           print("Selected Kaggle evaluation output:", downloaded)
