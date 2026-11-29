@@ -77,6 +77,7 @@ def test_language_training_mode_is_explicitly_gated_and_detached():
     assert 'if mode != "prepare_corpus" and not found_source_sha:' in source
     assert "kaggle_english_logic_tpu_v5e8.ipynb" in source
     assert "checkpoint_final[.]pt" in source
+    assert "logic_prepared_file_sha256" in trainer
     assert "preflight[.]json" in source
     assert "prepare_wikitext103_corpus.ipynb" in source
     assert '"" if mode == "prepare_corpus" else "NvidiaTeslaT4"' in source
