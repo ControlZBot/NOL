@@ -266,7 +266,8 @@ jobs:
               ;;
             prepare_corpus)
               # CPU-only source acquisition and shard preparation; no TPU reservation.
-              KAGGLE_TIMEOUT=21600
+              # Keep the Kaggle timeout plus the poll allowance within the 5h Actions job limit.
+              KAGGLE_TIMEOUT=10800
               ;;
             collect)
               echo "SELECTED_MODE=collect" >> "$GITHUB_ENV"
