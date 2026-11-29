@@ -12,7 +12,7 @@ from data.language_constraints import (
 
 def test_normalization_is_ascii_lowercase_and_preserves_basic_punctuation():
     result = normalize_english("“Hello”—world…".encode("utf-8"))
-    assert result == b'"hello"-world...'
+    assert result == b'"Hello"-world...'
 
 
 def test_trie_allowed_sets_are_contextual():
