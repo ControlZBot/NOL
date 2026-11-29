@@ -89,11 +89,14 @@ def write_split(out_dir, name, docs, sample_count, seq_len, seed, families, nega
 
     rng = random.Random(seed)
     metadata_path = out_dir / f"metadata_{name}.jsonl"
+    evaluation_metadata_dir = out_dir / "evaluation_only"
+    evaluation_metadata_dir.mkdir(parents=True, exist_ok=True)
+    evaluation_metadata_path = evaluation_metadata_dir / f"counterfactual_{name}.jsonl"
     family_counts = {family: 0 for family in families}
     # Shuffled round-robin guarantees near-equal family exposure per split.
     family_cycle = list(families)
     rng.shuffle(family_cycle)
-    with metadata_path.open("w", encoding="utf-8") as metadata_file:
+    with metadata_path.open("w", encoding="utf-8") as metadata_file, evaluation_metadata_path.open("w", encoding="utf-8") as evaluation_file:
         pbar = tqdm(total=sample_count, desc=f"Generating {name}")
         for row in range(sample_count):
             path, raw, source_hash = rng.choice(docs)
@@ -139,11 +142,16 @@ def write_split(out_dir, name, docs, sample_count, seq_len, seed, families, nega
                 "source_normalized_sha256": hashlib.sha256(raw).hexdigest(),
                 "source_normalized_bytes": len(raw),
                 "clean_prefix_sha256": hashlib.sha256(clean_segment[:changed_positions[0]]).hexdigest(),
-                "original_byte": int(clean_segment[changed_positions[0]]),
                 "negative_byte": int(corrupted[changed_positions[0]]),
                 "first_divergence_position": int(changed_positions[0]),
                 "negative_position_policy": negative_position_policy,
                 "fallback_substitution": bool(fallback_substitution),
+            }, ensure_ascii=False) + "\n")
+            evaluation_file.write(json.dumps({
+                "sample_index": row,
+                "first_divergence_position": int(changed_positions[0]),
+                "original_byte": int(clean_segment[changed_positions[0]]),
+                "negative_byte": int(corrupted[changed_positions[0]]),
             }, ensure_ascii=False) + "\n")
             pbar.update(1)
         pbar.close()
@@ -158,6 +166,7 @@ def write_split(out_dir, name, docs, sample_count, seq_len, seed, families, nega
         "family_counts": family_counts,
         "tokens_file": token_path.name,
         "mask_file": mask_path.name,
+        "evaluation_metadata_file": str(evaluation_metadata_path.relative_to(out_dir)),
     }
 
 
@@ -220,7 +229,7 @@ def main():
     }
     manifest = {
         "project": "NOL-100",
-        "dataset_version": "negative-bytes-v0.7",
+        "dataset_version": "negative-bytes-v0.8",
         "negative_position_policy": args.negative_position_policy,
         "minimum_source_documents_requested": args.min_source_documents,
         "seed": args.seed,
@@ -252,7 +261,7 @@ def main():
         "splits": splits,
         "strict_negative_only_note": (
             "Only corrupted sequences and negative position masks are emitted. Clean source text is not stored in these arrays. "
-            "No clean continuation targets are provided to training."
+            "The original continuation byte is isolated in evaluation_only metadata for integrity checks; the training Dataset loads only corrupted token arrays and negative masks."
         ),
         "limitations": [
             "Synthetic byte corruption is not equivalent to human semantic invalidity.",

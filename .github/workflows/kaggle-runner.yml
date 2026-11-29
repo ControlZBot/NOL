@@ -13,6 +13,7 @@ on:
           - profile
           - smoke
           - procedural
+          - contextual
           - train
           - collect
       research_dataset_id:
@@ -24,6 +25,41 @@ on:
         type: boolean
         required: true
         default: false
+      source_branch:
+        description: "Branch to check out for the experiment source (manual runs default to the diagnostics branch)"
+        type: string
+        required: false
+        default: research/negative-objective-diagnostics
+      procedural_config:
+        description: "Config for a bounded procedural diagnostic; only used when mode=procedural"
+        type: choice
+        required: true
+        default: configs/run34_procedural_agc_gpu.yaml
+        options:
+          - configs/procedural_gpu.yaml
+          - configs/run34_procedural_agc_gpu.yaml
+          - configs/run35_state32_data_scale_gpu.yaml
+          - configs/procedural_experiments/objective_negative_set_mass.yaml
+          - configs/procedural_experiments/objective_log_probability_margin.yaml
+          - configs/procedural_experiments/objective_unlikelihood.yaml
+          - configs/procedural_experiments/objective_per_class_hinge.yaml
+          - configs/procedural_experiments/objective_log_odds_temperature_1_5.yaml
+          - configs/procedural_experiments/architecture_no_local_field.yaml
+          - configs/procedural_experiments/architecture_no_prefix_memory.yaml
+          - configs/procedural_experiments/architecture_no_inhibitory_stream.yaml
+          - configs/procedural_experiments/architecture_no_unified_constraint_field.yaml
+          - configs/procedural_experiments/lr_embedding_0_25.yaml
+          - configs/procedural_experiments/lr_inhibitory_0_25.yaml
+      contextual_config:
+        description: "Run #33 rule-hidden contextual profile, including progressive demonstration curriculum"
+        type: choice
+        required: true
+        default: configs/run33_contextual_gpu.yaml
+        options:
+          - configs/run33_contextual_2demo_gpu.yaml
+          - configs/run33_contextual_gpu.yaml
+          - configs/run33_contextual_8demo_gpu.yaml
+          - configs/run33_contextual_curriculum_gpu.yaml
   push:
     branches:
       - automation/kaggle-profile-runner
@@ -48,14 +84,29 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
+      INPUT_SOURCE_BRANCH: ${{ inputs.source_branch || '' }}
+      INPUT_PROCEDURAL_CONFIG: ${{ inputs.procedural_config || 'configs/run34_procedural_agc_gpu.yaml' }}
+      INPUT_CONTEXTUAL_CONFIG: ${{ inputs.contextual_config || 'configs/run33_contextual_gpu.yaml' }}
       REQUESTED_MODE: ${{ inputs.mode || 'auto' }}
       RESEARCH_DATASET_ID: ${{ inputs.research_dataset_id || '' }}
       CONFIRM_FULL_TRAINING: ${{ inputs.confirm_full_training || 'false' }}
     steps:
       - name: Check out NOL
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_branch || github.ref }}
+
+      - name: Record checked-out source identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          SOURCE_BRANCH="${INPUT_SOURCE_BRANCH:-$GITHUB_REF_NAME}"
+          echo "SOURCE_SHA=$SOURCE_SHA" >> "$GITHUB_ENV"
+          echo "SOURCE_BRANCH=$SOURCE_BRANCH" >> "$GITHUB_ENV"
+          echo "Experiment source: $SOURCE_BRANCH ($SOURCE_SHA)"
 
       - name: Configure Kaggle credentials
         env:
@@ -85,6 +136,14 @@ jobs:
             --exclude '.git' --exclude '.pytest_cache' --exclude '__pycache__' \
             --exclude 'datasets' --exclude 'raw_text' --exclude 'runs' --exclude 'dist' \
             --exclude '*.pt' --exclude '*.npy' --exclude '*.npz' --exclude '*.jsonl'
+          python - <<'PY'
+          import json, os
+          with open("dist/NOL-100/BUILD_INFO.json", "w", encoding="utf-8") as f:
+              json.dump({
+                  "github_sha": os.environ["SOURCE_SHA"],
+                  "branch": os.environ["SOURCE_BRANCH"],
+              }, f, indent=2)
+          PY
           (cd dist && zip -qr ../kaggle-source/NOL-100-v0.16-unified.zip NOL-100)
           python - <<'PY'
           import json, os
@@ -107,11 +166,52 @@ jobs:
         run: |
           set -euo pipefail
           DATASET_ID="${KAGGLE_USERNAME,,}/nol-100-source"
-          if kaggle datasets status "$DATASET_ID" >/dev/null 2>&1; then
-            kaggle datasets version -p kaggle-source -m "NOL source bundle from ${GITHUB_SHA}" -q -t -r skip
+          PREVIOUS_VERSION=0
+          if kaggle datasets status "$DATASET_ID" --format json > dataset-status-before.json 2>/dev/null; then
+            PREVIOUS_VERSION="$(python -c 'import json; print(int(json.load(open("dataset-status-before.json")).get("current_version_number", 0)))')"
+            kaggle datasets version -p kaggle-source -m "NOL source bundle from ${SOURCE_SHA}" -q -t -r skip
           else
             kaggle datasets create -p kaggle-source -q -t -r skip
           fi
+          EXPECTED_VERSION=$((PREVIOUS_VERSION + 1))
+          echo "Waiting for Kaggle source dataset version $EXPECTED_VERSION (previous: $PREVIOUS_VERSION)."
+
+          # Kaggle status can still report the previous version as ready while
+          # a newly-created version is processing. Require the version number
+          # to advance as well as the ready state before attaching the dataset.
+          MAX_POLLS=60
+          READY=false
+          for attempt in $(seq 1 "$MAX_POLLS"); do
+            STATUS="$(kaggle datasets status "$DATASET_ID" --format json 2>&1 || true)"
+            echo "Kaggle source dataset status $attempt/$MAX_POLLS: $STATUS"
+            if python - "$STATUS" "$EXPECTED_VERSION" <<'PY'
+          import json, sys
+          try:
+              payload = json.loads(sys.argv[1])
+              expected = int(sys.argv[2])
+              current = int(payload.get("current_version_number", 0))
+              ready = payload.get("status") == "ready" and current >= expected
+              print(f"Observed version {current}; expected at least {expected}; ready={ready}")
+              raise SystemExit(0 if ready else 1)
+          except (ValueError, TypeError, json.JSONDecodeError):
+              raise SystemExit(1)
+          PY
+            then
+              READY=true
+              break
+            fi
+            STATUS_LOWER="$(printf '%s' "$STATUS" | tr '[:upper:]' '[:lower:]')"
+            if printf '%s' "$STATUS_LOWER" | grep -Eq 'processing_error|(^|[^a-z])error([^a-z]|$)'; then
+              echo "Kaggle source dataset version entered an error state."
+              exit 1
+            fi
+            sleep 10
+          done
+          if [[ "$READY" != "true" ]]; then
+            echo "Timed out waiting for Kaggle source dataset version $EXPECTED_VERSION to become ready."
+            exit 1
+          fi
+          echo "Verified Kaggle source dataset is ready before kernel submission."
           echo "NOL_SOURCE_DATASET_ID=$DATASET_ID" >> "$GITHUB_ENV"
 
       - name: Select bounded experiment and prepare Kaggle notebook
@@ -134,7 +234,13 @@ jobs:
               KAGGLE_TIMEOUT=3600
               ;;
             procedural)
-              KAGGLE_TIMEOUT=3600
+              # Give Run #34 up to 3 hours of Kaggle execution time. The GitHub poller
+              # adds a separate 60-minute queue allowance below.
+              KAGGLE_TIMEOUT=10800
+              ;;
+            contextual)
+              # Run #33 uses a separate rule-hidden data pipeline and trainer.
+              KAGGLE_TIMEOUT=5400
               ;;
             train)
               [[ -n "$RESEARCH_DATASET_ID" ]] || { echo "Training requires research_dataset_id."; exit 1; }
@@ -166,17 +272,48 @@ jobs:
               notebook = json.load(f)
           mode = os.environ["SELECTED_MODE"]
           notebook_mode = "target" if mode == "train" else mode
+          found_mode = False
+          found_source_sha = False
+          found_procedural_config = False
+          found_contextual_config = False
           for cell in notebook["cells"]:
               if cell.get("cell_type") != "code":
                   continue
               source = cell.get("source", [])
               joined = "".join(source)
+              if "EXPECTED_SOURCE_SHA = 'LOCAL_SOURCE_SHA'" in joined:
+                  joined = joined.replace(
+                      "EXPECTED_SOURCE_SHA = 'LOCAL_SOURCE_SHA'",
+                      f"EXPECTED_SOURCE_SHA = '{os.environ['SOURCE_SHA']}'",
+                      1,
+                  )
+                  found_source_sha = True
+              if "PROCEDURAL_CONFIG = 'LOCAL_PROCEDURAL_CONFIG'" in joined:
+                  joined = joined.replace(
+                      "PROCEDURAL_CONFIG = 'LOCAL_PROCEDURAL_CONFIG'",
+                      f"PROCEDURAL_CONFIG = '{os.environ['INPUT_PROCEDURAL_CONFIG']}'",
+                      1,
+                  )
+                  found_procedural_config = True
+              if "CONTEXTUAL_CONFIG = 'LOCAL_CONTEXTUAL_CONFIG'" in joined:
+                  joined = joined.replace(
+                      "CONTEXTUAL_CONFIG = 'LOCAL_CONTEXTUAL_CONFIG'",
+                      f"CONTEXTUAL_CONFIG = '{os.environ['INPUT_CONTEXTUAL_CONFIG']}'",
+                      1,
+                  )
+                  found_contextual_config = True
               if "RUN_MODE = 'profile'" in joined:
                   joined = joined.replace("RUN_MODE = 'profile'", f"RUN_MODE = '{notebook_mode}'", 1)
-                  cell["source"] = joined.splitlines(keepends=True)
-                  break
-          else:
+                  found_mode = True
+              cell["source"] = joined.splitlines(keepends=True)
+          if not found_mode:
               raise RuntimeError("Could not locate RUN_MODE selector in Kaggle notebook.")
+          if not found_source_sha:
+              raise RuntimeError("Could not locate expected source SHA placeholder in Kaggle notebook.")
+          if not found_procedural_config:
+              raise RuntimeError("Could not locate procedural config placeholder in Kaggle notebook.")
+          if not found_contextual_config:
+              raise RuntimeError("Could not locate contextual config placeholder in Kaggle notebook.")
           with open(path, "w", encoding="utf-8") as f:
               json.dump(notebook, f, indent=1)
           username = os.environ["KAGGLE_USERNAME"].lower()
@@ -204,6 +341,10 @@ jobs:
               json.dump(metadata, f, indent=2)
           PY
           echo "Selected NOL experiment: $MODE"
+          if [[ "$MODE" == "procedural" ]]; then
+            test -f "$INPUT_PROCEDURAL_CONFIG" || { echo "Selected procedural config does not exist: $INPUT_PROCEDURAL_CONFIG"; exit 1; }
+            echo "Selected procedural config: $INPUT_PROCEDURAL_CONFIG"
+          fi
 
       - name: Submit Kaggle run
         if: env.SELECTED_MODE != 'collect'
@@ -218,7 +359,7 @@ jobs:
         run: |
           set -euo pipefail
           KERNEL_ID="${KAGGLE_USERNAME,,}/nol-100-runner"
-          MAX_POLLS=$((KAGGLE_TIMEOUT / 60 + 15))
+          MAX_POLLS=$((KAGGLE_TIMEOUT / 60 + 60))
           for attempt in $(seq 1 "$MAX_POLLS"); do
             STATUS="$(kaggle kernels status "$KERNEL_ID" 2>&1 || true)"
             echo "Kaggle status check $attempt: $STATUS"
@@ -263,7 +404,7 @@ jobs:
           downloaded = api.kernels_output(
               kernel_id,
               path="kaggle-output",
-              file_pattern=r"test_report[.]json$",
+              file_pattern=r"(test_report[.]json|metrics[.]jsonl|data_contract[.]json|best_validation[.]json|representation_probe[.]json|per_rule_curves[.](json|csv))$",
               quiet=False,
           )
           print("Selected Kaggle evaluation output:", downloaded)

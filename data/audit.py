@@ -84,7 +84,8 @@ def audit_dataset(root, *, min_source_documents=3, require_all_splits=True, requ
         token_path = root / summary["tokens_file"]
         mask_path = root / summary["mask_file"]
         meta_path = root / f"metadata_{split}.jsonl"
-        for path in (token_path, mask_path, meta_path):
+        evaluation_meta_path = root / summary.get("evaluation_metadata_file", f"evaluation_only/counterfactual_{split}.jsonl")
+        for path in (token_path, mask_path, meta_path, evaluation_meta_path):
             if not path.exists():
                 raise ValueError(f"missing split artifact: {path.name}")
         tokens = np.load(token_path, mmap_mode="r")
@@ -103,8 +104,11 @@ def audit_dataset(root, *, min_source_documents=3, require_all_splits=True, requ
         if np.any(per_sample_negatives == 0):
             raise ValueError(f"sample without negative constraints in {split}")
         metadata = [json.loads(line) for line in meta_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        evaluation_metadata = [json.loads(line) for line in evaluation_meta_path.read_text(encoding="utf-8").splitlines() if line.strip()]
         if len(metadata) != len(tokens):
             raise ValueError(f"metadata row count mismatch in {split}")
+        if len(evaluation_metadata) != len(tokens):
+            raise ValueError(f"evaluation-only metadata row count mismatch in {split}")
         allowed_source_hashes = {
             source_by_path[path]["sha256"] for path in split_sets.get(
                 "train" if split == "train" else ("test" if split == "test" else "validation"), set()
@@ -115,7 +119,7 @@ def audit_dataset(root, *, min_source_documents=3, require_all_splits=True, requ
                 raise ValueError(f"sample source provenance escapes its document split in {split}")
         if any(row.get("source_sha256") not in source_hashes for row in metadata):
             raise ValueError(f"unknown source hash in metadata for {split}")
-        for sample_index, (row, actual_count) in enumerate(zip(metadata, per_sample_negatives.tolist())):
+        for sample_index, (row, evaluation_row, actual_count) in enumerate(zip(metadata, evaluation_metadata, per_sample_negatives.tolist())):
             if row.get("negative_position_policy", negative_position_policy) != negative_position_policy:
                 raise ValueError(f"negative position policy mismatch in {split}")
             if int(row.get("negative_positions", -1)) != int(actual_count):
@@ -132,7 +136,7 @@ def audit_dataset(root, *, min_source_documents=3, require_all_splits=True, requ
                 if int(row.get("first_divergence_position", -1)) != int(positions[0]):
                     raise ValueError(f"first-divergence metadata does not match mask in {split}")
                 if require_source_provenance:
-                    required_fields = ("source_normalized_sha256", "clean_prefix_sha256", "original_byte", "negative_byte")
+                    required_fields = ("source_normalized_sha256", "clean_prefix_sha256", "negative_byte")
                     missing_fields = [field for field in required_fields if field not in row]
                     if missing_fields:
                         raise ValueError(f"missing counterfactual provenance fields in {split}: {missing_fields}")
@@ -143,9 +147,16 @@ def audit_dataset(root, *, min_source_documents=3, require_all_splits=True, requ
                     observed_negative = int(tokens[sample_index, position + 1])
                     if int(row["negative_byte"]) != observed_negative:
                         raise ValueError(f"negative byte metadata does not match token array in {split}")
-                    if not (0 <= int(row["original_byte"]) <= 255 and 0 <= int(row["negative_byte"]) <= 255):
+                    if int(evaluation_row.get("sample_index", -1)) != sample_index:
+                        raise ValueError(f"evaluation-only metadata row index mismatch in {split}")
+                    if int(evaluation_row.get("first_divergence_position", -1)) != position:
+                        raise ValueError(f"evaluation-only divergence position mismatch in {split}")
+                    if int(evaluation_row.get("negative_byte", -1)) != observed_negative:
+                        raise ValueError(f"evaluation-only negative byte mismatch in {split}")
+                    original_byte = int(evaluation_row.get("original_byte", -1))
+                    if not (0 <= original_byte <= 255 and 0 <= observed_negative <= 255):
                         raise ValueError(f"counterfactual byte outside byte vocabulary in {split}")
-                    if int(row["original_byte"]) == int(row["negative_byte"]):
+                    if original_byte == observed_negative:
                         raise ValueError(f"marked negative byte is not different from source byte in {split}")
                     prefix_digest = str(row["clean_prefix_sha256"])
                     if len(prefix_digest) != 64 or any(ch not in "0123456789abcdef" for ch in prefix_digest.lower()):
@@ -207,6 +218,7 @@ def audit_dataset(root, *, min_source_documents=3, require_all_splits=True, requ
             "tokens_sha256": sha256_file(token_path),
             "mask_sha256": sha256_file(mask_path),
             "metadata_sha256": sha256_file(meta_path),
+            "evaluation_only_metadata_sha256": sha256_file(evaluation_meta_path),
         }
 
     return {

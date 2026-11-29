@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Iterable
 
-SYMBOLS = "ABCDEFGHIJKLMNOP"
+SYMBOLS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef"
 
 
 @dataclass(frozen=True)
@@ -91,44 +91,194 @@ def verify_path(rules: TransitionRules, path: Iterable[int], goal: int) -> bool:
     )
 
 
+def shortest_path_next_states(
+    rules: TransitionRules, source: int, goal: int
+) -> tuple[int, ...]:
+    """Return every legal successor that preserves a shortest route to goal.
+
+    Distances are computed by traversing the directed transition graph backward.
+    This makes the goal part of the constraint: a rule-legal move that increases
+    the remaining shortest-path distance is forbidden for this task.
+    """
+    if not (0 <= source < rules.state_count and 0 <= goal < rules.state_count):
+        return ()
+    distance_to_goal = {goal: 0}
+    queue = [goal]
+    while queue:
+        target = queue.pop(0)
+        next_distance = distance_to_goal[target] + 1
+        for predecessor in range(rules.state_count):
+            if predecessor not in distance_to_goal and rules.allows(predecessor, target):
+                distance_to_goal[predecessor] = next_distance
+                queue.append(predecessor)
+    if source not in distance_to_goal or source == goal:
+        return ()
+    remaining = distance_to_goal[source]
+    return tuple(
+        candidate for candidate in range(rules.state_count)
+        if rules.allows(source, candidate)
+        and distance_to_goal.get(candidate) == remaining - 1
+    )
+
+
 def verify_negative_labels(
-    rules: TransitionRules, source: int, forbidden_states: Iterable[int]
+    rules: TransitionRules,
+    source: int,
+    forbidden_states: Iterable[int],
+    goal: int | None = None,
 ) -> bool:
-    """Check that every marked state is actually an illegal next transition."""
-    return all(not rules.allows(source, int(candidate)) for candidate in forbidden_states)
+    """Check that every marked state violates the task's next-step constraint."""
+    if goal is None:
+        allowed = {
+            candidate for candidate in range(rules.state_count)
+            if rules.allows(source, candidate)
+        }
+    else:
+        allowed = set(shortest_path_next_states(rules, source, goal))
+    return all(int(candidate) not in allowed for candidate in forbidden_states)
 
 
-def _rule_splits() -> dict[str, list[TransitionRules]]:
-    # Entire rule signatures are held out, not merely random rows.
+def _rule_splits(state_count: int = 16) -> dict[str, list[TransitionRules]]:
+    """Return a balanced compositional split for Run #32.
+
+    The same 15 primitive step values (1..15) occur in both train and held-out
+    partitions. The split holds out pairs, not primitive values or operators.
+    Each partition is balanced across odd/odd, even/even, and mixed-parity pairs.
+
+    With 16 states, every seen pair has at least 112 reachable ordered
+    start/goal contexts. With 32 states, even/even pairs have at least 480.
+    Run #32 uses 48/32/32 contexts per seen pair; Run #35 uses 256/96/96.
+    """
+    seen_pairs = [
+        # Odd / odd: 8 pairs.
+        (1, 3), (3, 5), (5, 7), (7, 9),
+        (9, 11), (11, 13), (1, 15), (5, 15),
+        # Even / even: 8 pairs. Each has gcd(state_count, a, b) == 2.
+        (2, 4), (4, 6), (6, 8), (8, 10),
+        (10, 12), (12, 14), (2, 14), (4, 10),
+        # Mixed parity: 8 pairs.
+        (1, 2), (3, 4), (5, 6), (7, 8),
+        (9, 10), (11, 12), (13, 14), (1, 14),
+    ]
+    held_out_pairs = [
+        # Odd / odd: 4 unseen pairings.
+        (1, 7), (3, 9), (5, 11), (13, 15),
+        # Even / even: 4 unseen pairings.
+        (2, 6), (4, 8), (6, 10), (8, 14),
+        # Mixed parity: 4 unseen pairings.
+        (1, 4), (3, 8), (5, 12), (9, 14),
+    ]
+    if len(set(seen_pairs)) != len(seen_pairs):
+        raise RuntimeError("training rule-pair split contains duplicates")
+    if len(set(held_out_pairs)) != len(held_out_pairs):
+        raise RuntimeError("held-out rule-pair split contains duplicates")
+    if set(seen_pairs) & set(held_out_pairs):
+        raise RuntimeError("seen and held-out rule pairs must be disjoint")
+
+    primitive_values = set(range(1, 16))
+    seen_values = {value for pair in seen_pairs for value in pair}
+    held_out_values = {value for pair in held_out_pairs for value in pair}
+    if seen_values != primitive_values or held_out_values != primitive_values:
+        raise RuntimeError("every primitive step value must occur in both partitions")
+
+    def parity_bucket(pair):
+        a, b = pair
+        if a % 2 and b % 2:
+            return "odd_odd"
+        if a % 2 == 0 and b % 2 == 0:
+            return "even_even"
+        return "mixed"
+
+    expected_seen = {"odd_odd": 8, "even_even": 8, "mixed": 8}
+    expected_held_out = {"odd_odd": 4, "even_even": 4, "mixed": 4}
+    seen_counts = {
+        key: sum(parity_bucket(pair) == key for pair in seen_pairs)
+        for key in expected_seen
+    }
+    held_out_counts = {
+        key: sum(parity_bucket(pair) == key for pair in held_out_pairs)
+        for key in expected_held_out
+    }
+    if seen_counts != expected_seen:
+        raise RuntimeError("training rule pairs are not parity balanced")
+    if held_out_counts != expected_held_out:
+        raise RuntimeError("held-out rule pairs are not parity balanced")
+
+    seen_rules = [TransitionRules(state_count, pair) for pair in seen_pairs]
+    held_out_rules = [TransitionRules(state_count, pair) for pair in held_out_pairs]
     return {
-        "train": [
-            TransitionRules(12, (1, 3)),
-            TransitionRules(12, (2, 5)),
-            TransitionRules(12, (1, 4), 1),
-        ],
-        "validation": [TransitionRules(12, (1, 5), 1)],
-        "test": [TransitionRules(12, (2, 3), 2), TransitionRules(12, (3, 5))],
+        "train": seen_rules,
+        "validation": seen_rules,
+        "test": seen_rules,
+        "held_out_test": held_out_rules,
     }
 
 
-def generate_tasks(*, seed: int = 1337, per_rule: int = 12) -> dict[str, list[ConstraintTask]]:
+def generate_tasks(
+    *, seed: int = 1337, per_rule: int = 12,
+    train_per_rule: int | None = None, state_count: int = 16,
+) -> dict[str, list[ConstraintTask]]:
+    """Generate disjoint splits, optionally giving training more unique contexts.
+
+    ``per_rule`` remains the validation/test/held-out count for backwards
+    compatibility. ``train_per_rule`` can increase only the optimizer's unique
+    examples, without duplicating evaluation contexts or changing the task.
+    """
+    if isinstance(state_count, bool) or int(state_count) != state_count:
+        raise ValueError("state_count must be an integer")
+    state_count = int(state_count)
+    if not 2 <= state_count <= len(SYMBOLS):
+        raise ValueError(f"state_count must be between 2 and {len(SYMBOLS)}")
     if per_rule < 1:
         raise ValueError("per_rule must be positive")
+    if train_per_rule is None:
+        train_per_rule = per_rule
+    if train_per_rule < 1:
+        raise ValueError("train_per_rule must be positive")
     rng = random.Random(seed)
-    result: dict[str, list[ConstraintTask]] = {"train": [], "validation": [], "test": []}
-    for split, rule_sets in _rule_splits().items():
+    result: dict[str, list[ConstraintTask]] = {
+        "train": [], "validation": [], "test": [], "held_out_test": []
+    }
+    split_rules = _rule_splits(state_count)
+    # Generate a single shuffled pool of distinct (start, goal) contexts per
+    # rule signature, then allocate disjoint slices to train/validation/test.
+    # The earlier independent random sampling could silently duplicate most
+    # contexts across splits when per_rule approached the small state space.
+    pair_pools: dict[str, list[tuple[int, int]]] = {}
+    pair_offsets: dict[str, int] = {}
+    for rule_sets in split_rules.values():
+        for rules in rule_sets:
+            signature = json.dumps(asdict(rules), sort_keys=True)
+            if signature not in pair_pools:
+                pairs = [
+                    (start, goal)
+                    for start in range(rules.state_count)
+                    for goal in range(rules.state_count)
+                    if goal != start and _shortest_path(rules, start, goal) is not None
+                ]
+                rng.shuffle(pairs)
+                pair_pools[signature] = pairs
+                pair_offsets[signature] = 0
+
+    for split, rule_sets in split_rules.items():
         for rule_index, rules in enumerate(rule_sets):
-            for sample_index in range(per_rule):
-                start = rng.randrange(rules.state_count)
-                goals = [i for i in range(rules.state_count) if i != start]
-                rng.shuffle(goals)
-                reachable = [g for g in goals if _shortest_path(rules, start, g)]
-                if not reachable:
-                    continue
-                goal = reachable[0]
+            signature = json.dumps(asdict(rules), sort_keys=True)
+            offset = pair_offsets[signature]
+            split_count = train_per_rule if split == "train" else per_rule
+            selected_pairs = pair_pools[signature][offset:offset + split_count]
+            if len(selected_pairs) != split_count:
+                raise ValueError(
+                    f"requested {split_count} unique contexts for {split} exceeds the "
+                    f"remaining pool for rule signature {signature}; available="
+                    f"{len(pair_pools[signature]) - offset}"
+                )
+            pair_offsets[signature] += split_count
+            for sample_index, (start, goal) in enumerate(selected_pairs):
                 path = _shortest_path(rules, start, goal)
-                legal = tuple(i for i in range(rules.state_count) if rules.allows(start, i))
-                forbidden = tuple(i for i in range(rules.state_count) if not rules.allows(start, i))
+                legal = shortest_path_next_states(rules, start, goal)
+                if not legal:
+                    raise RuntimeError("generated reachable task has no shortest-path next state")
+                forbidden = tuple(i for i in range(rules.state_count) if i not in legal)
                 step_a = rules.step_sizes[0]
                 step_b = rules.step_sizes[1] if len(rules.step_sizes) > 1 else 0
                 even = rules.require_even_source_for_step
@@ -160,17 +310,34 @@ def generate_tasks(*, seed: int = 1337, per_rule: int = 12) -> dict[str, list[Co
     return result
 
 
-def write_dataset(output_dir: str | Path, *, seed: int = 1337, per_rule: int = 12) -> dict:
+def write_dataset(
+    output_dir: str | Path, *, seed: int = 1337, per_rule: int = 12,
+    train_per_rule: int | None = None, state_count: int = 16,
+) -> dict:
     import numpy as np
 
     root = Path(output_dir)
     root.mkdir(parents=True, exist_ok=True)
-    tasks = generate_tasks(seed=seed, per_rule=per_rule)
+    tasks = generate_tasks(
+        seed=seed, per_rule=per_rule, train_per_rule=train_per_rule,
+        state_count=state_count,
+    )
     summary = {
-        "version": "procedural-constraints-v1",
+        "version": (
+            "procedural-goal-constraints-v4-state-space-scaling"
+            if state_count != 16 else
+            "procedural-goal-constraints-v3-rule-generalization"
+        ),
         "seed": seed,
         "input_vocab_size": 257,
         "output_vocab_size": 256,
+        "experiment_profile": (
+            "run35_state32_rule_composition_v1"
+            if state_count == 32 else
+            "run32_balanced_rule_composition_v1"
+        ),
+        "state_count": state_count,
+        "primitive_step_values": list(range(1, 16)),
         "splits": {},
     }
     for split, rows in tasks.items():
@@ -199,7 +366,8 @@ def write_dataset(output_dir: str | Path, *, seed: int = 1337, per_rule: int = 1
                     "task_id": task.task_id,
                     "context": task.context,
                     "forbidden_next_byte_ids": list(forbidden),
-                    "negative_label_rule": "complement_of_explicit_transition_rule",
+                    "negative_label_rule": "complement_of_shortest_path_next_states",
+                    "goal_state": task.goal,
                     "rules": asdict(task.rules),
                     "source_state": task.start,
                     "rule_sha256": hashlib.sha256(
@@ -223,6 +391,27 @@ def write_dataset(output_dir: str | Path, *, seed: int = 1337, per_rule: int = 1
         np.save(root / f"tokens_{split}.npy", tokens)
         np.save(root / f"negative_class_ids_{split}.npy", sparse_ids)
         np.save(root / f"negative_id_mask_{split}.npy", sparse_mask)
+        signature_rows = {}
+        parity_counts = {"odd_odd": 0, "even_even": 0, "mixed": 0}
+        for row in rows:
+            rule_payload = json.dumps(asdict(row.rules), sort_keys=True)
+            rule_hash = hashlib.sha256(rule_payload.encode("utf-8")).hexdigest()
+            a = row.rules.step_sizes[0]
+            b = row.rules.step_sizes[1] if len(row.rules.step_sizes) > 1 else 0
+            parity = (
+                "odd_odd" if a % 2 and b % 2 else
+                "even_even" if a % 2 == 0 and b % 2 == 0 else
+                "mixed"
+            )
+            signature_rows[rule_hash] = {
+                "sha256": rule_hash,
+                "step_sizes": list(row.rules.step_sizes),
+                "state_count": row.rules.state_count,
+                "parity_bucket": parity,
+            }
+        for details in signature_rows.values():
+            parity_counts[details["parity_bucket"]] += 1
+
         summary["splits"][split] = {
             "tasks": len(rows),
             "samples": len(rows),
@@ -234,9 +423,9 @@ def write_dataset(output_dir: str | Path, *, seed: int = 1337, per_rule: int = 1
             "tokens_file": f"tokens_{split}.npy",
             "negative_class_ids_file": f"negative_class_ids_{split}.npy",
             "negative_id_mask_file": f"negative_id_mask_{split}.npy",
-            "distinct_rule_signatures": len({
-                json.dumps(asdict(row.rules), sort_keys=True) for row in rows
-            }),
+            "distinct_rule_signatures": len(signature_rows),
+            "rule_pair_parity_counts": parity_counts,
+            "rule_signatures": [signature_rows[key] for key in sorted(signature_rows)],
         }
 
     (root / "manifest.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
@@ -248,8 +437,16 @@ def main() -> None:
     parser.add_argument("--output_dir", required=True)
     parser.add_argument("--seed", type=int, default=1337)
     parser.add_argument("--per_rule", type=int, default=12)
+    parser.add_argument("--state_count", type=int, default=16)
+    parser.add_argument(
+        "--train_per_rule", type=int, default=None,
+        help="Optional larger number of unique optimizer examples per seen rule pair.",
+    )
     args = parser.parse_args()
-    print(json.dumps(write_dataset(args.output_dir, seed=args.seed, per_rule=args.per_rule), indent=2))
+    print(json.dumps(write_dataset(
+        args.output_dir, seed=args.seed, per_rule=args.per_rule,
+        train_per_rule=args.train_per_rule, state_count=args.state_count,
+    ), indent=2))
 
 
 if __name__ == "__main__":

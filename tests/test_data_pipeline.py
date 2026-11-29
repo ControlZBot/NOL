@@ -39,6 +39,9 @@ def test_generated_samples_contain_only_corrupt_input_and_masks(tmp_path):
     assert summary["samples"] == 4
     meta = [json.loads(x) for x in (out / "metadata_train.jsonl").read_text().splitlines()]
     assert all("source_sha256" in x for x in meta)
+    assert all("original_byte" not in x for x in meta)
+    eval_meta = [json.loads(x) for x in (out / "evaluation_only" / "counterfactual_train.jsonl").read_text().splitlines()]
+    assert all("original_byte" in x for x in eval_meta)
 
 
 def test_gutenberg_boilerplate_is_removed():
@@ -141,6 +144,7 @@ def test_first_divergence_policy_supervises_only_a_byte_with_clean_prefix(tmp_pa
     tokens = np.load(out / "tokens_train.npy")
     masks = np.load(out / "negative_mask_train.npy")
     metadata = [json.loads(line) for line in (out / "metadata_train.jsonl").read_text().splitlines()]
+    evaluation_metadata = [json.loads(line) for line in (out / "evaluation_only" / "counterfactual_train.jsonl").read_text().splitlines()]
 
     assert summary["negative_position_policy"] == "first_divergence"
     for row, meta in enumerate(metadata):
@@ -156,7 +160,10 @@ def test_first_divergence_policy_supervises_only_a_byte_with_clean_prefix(tmp_pa
         assert observed[:first] == clean_segment[:first]
         assert observed[first] != clean_segment[first]
         assert meta["changed_positions"] >= 1
-        assert meta["original_byte"] == clean_segment[first]
+        assert "original_byte" not in meta
+        assert evaluation_metadata[row]["sample_index"] == row
+        assert evaluation_metadata[row]["original_byte"] == clean_segment[first]
+        assert evaluation_metadata[row]["negative_byte"] == observed[first]
         assert meta["negative_byte"] == observed[first]
         assert meta["source_normalized_sha256"] == hashlib.sha256(source).hexdigest()
         assert meta["clean_prefix_sha256"] == hashlib.sha256(clean_segment[:first]).hexdigest()
