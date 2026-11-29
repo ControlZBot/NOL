@@ -55,8 +55,10 @@ def test_wikimedia_import_writes_unreviewed_shards_and_full_article_ledger(tmp_p
     monkeypatch.setitem(sys.modules, "datasets", SimpleNamespace(
         load_dataset=lambda *args, **kwargs: iter(rows)
     ))
+    from tools.import_wikimedia_wikipedia import article_payload
+    target_bytes = sum(len(article_payload(row)[0]) for row in rows[:30])
     report = import_wikimedia_english(
-        tmp_path / "corpus", target_bytes=36_000, shard_bytes=1,
+        tmp_path / "corpus", target_bytes=target_bytes, shard_bytes=1,
         min_article_bytes=256,
     )
     assert report["raw_text_bytes"] >= 36_000
@@ -74,12 +76,16 @@ def test_wikimedia_import_writes_unreviewed_shards_and_full_article_ledger(tmp_p
 
 def test_wikimedia_markup_cleanup_preserves_paragraph_boundaries():
     from tools.import_wikimedia_wikipedia import clean_wikipedia_text
-    cleaned = clean_wikipedia_text("First paragraph.\\n\\nSecond paragraph.")
+    cleaned = clean_wikipedia_text("First paragraph.\n\nSecond paragraph.")
     assert "First paragraph." in cleaned
     assert "Second paragraph." in cleaned
-    assert "\\n\\n" in cleaned
+    assert "\n\n" in cleaned
 
 
 def test_wikimedia_article_identity_rejects_non_wikipedia_hosts():
-    _, url, _ = article_identity("Example", "https://wikipedia.org.evil.example/wiki/Example")
-    assert url == "https://en.wikipedia.org/wiki/Example"
+    for hostile_url in (
+        "https://wikipedia.org.evil.example/wiki/Example",
+        "https://notwikipedia.org/wiki/Example",
+    ):
+        _, url, _ = article_identity("Example", hostile_url)
+        assert url == "https://en.wikipedia.org/wiki/Example"
