@@ -990,7 +990,8 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
                 "gradient_norm_post_clip": clipping["post_clip_global_norm"],
                 "gradient_was_clipped": gradient_was_clipped,
                 "gradient_clip_mode": clipping_mode,
-                "gradient_clip_scale_estimate": gradient_clip_scale_estimate,
+                "gradient_min_parameter_clip_scale": gradient_clip_scale_estimate,
+                "gradient_clip_scale_estimate": gradient_clip_scale_estimate,  # legacy alias
                 "gradient_clipped_parameter_count": clipping["clipped_parameter_count"],
                 "gradient_eligible_parameter_count": clipping["eligible_parameter_count"],
                 "gradient_clipped_parameter_fraction": clipping["clipped_parameter_fraction"],
@@ -1064,6 +1065,16 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         "test_in_distribution": evaluate_procedural(model, test, batch_size, device, mass_budget=mass_budget, objective_config=objective),
         "test_held_out_rules": evaluate_procedural(model, held_out_test, batch_size, device, mass_budget=mass_budget, objective_config=objective),
     }
+    best_state = torch.load(
+        best_validation_checkpoint_path, map_location=device, weights_only=True
+    )
+    model.load_state_dict(best_state, strict=True)
+    best_checkpoint_metrics = {
+        "train": evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget, objective_config=objective),
+        "validation": evaluate_procedural(model, validation, batch_size, device, mass_budget=mass_budget, objective_config=objective),
+        "test_in_distribution": evaluate_procedural(model, test, batch_size, device, mass_budget=mass_budget, objective_config=objective),
+        "test_held_out_rules": evaluate_procedural(model, held_out_test, batch_size, device, mass_budget=mass_budget, objective_config=objective),
+    }
     history = [
         json.loads(line) for line in metrics_path.read_text(encoding="utf-8").splitlines()
         if line.strip()
@@ -1079,8 +1090,8 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         bool(row.get("optimizer_update_applied", False)) for row in history
     )
     clip_scale_values = [
-        float(row["gradient_clip_scale_estimate"])
-        for row in history if "gradient_clip_scale_estimate" in row
+        float(row.get("gradient_min_parameter_clip_scale", row.get("gradient_clip_scale_estimate")))
+        for row in history if ("gradient_min_parameter_clip_scale" in row or "gradient_clip_scale_estimate" in row)
     ]
     training_plan = {
         "optimizer_steps": max_steps,
@@ -1113,7 +1124,11 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         "zero_gradient_steps": zero_gradient_steps,
         "gradient_clipped_steps": clipped_steps,
         "gradient_clip_fraction": clipped_steps / max(1, len(history)),
-        "mean_gradient_clip_scale_estimate": float(np.mean(clip_scale_values)) if clip_scale_values else None,
+        "gradient_clip_fraction_semantics": "fraction of optimizer steps where at least one eligible parameter tensor was clipped",
+        "mean_clipped_parameter_fraction": float(np.mean([float(row.get("gradient_clipped_parameter_fraction", 0.0)) for row in history])) if history else None,
+        "mean_parameter_clip_scale": float(np.mean([float(row["gradient_mean_clip_scale"]) for row in history if "gradient_mean_clip_scale" in row])) if history else None,
+        "mean_min_parameter_clip_scale": float(np.mean(clip_scale_values)) if clip_scale_values else None,
+        "mean_gradient_clip_scale_estimate": float(np.mean(clip_scale_values)) if clip_scale_values else None,  # legacy alias
     }
     test_report = {
         "objective": {**objective, "name": objective_name, "mass_budget": mass_budget},
@@ -1139,6 +1154,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         "starting_metrics": starting_metrics,
         "training_history": history,
         "metrics": final_metrics,
+        "best_checkpoint_metrics": best_checkpoint_metrics,
     }
     (output_dir / "test_report.json").write_text(json.dumps(test_report, indent=2), encoding="utf-8")
     (output_dir / "data_contract.json").write_text(json.dumps(data_contract, indent=2), encoding="utf-8")
@@ -1148,6 +1164,7 @@ def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str 
         "training_plan": training_plan,
         "test": final_metrics["test_held_out_rules"],
         "in_distribution_test": final_metrics["test_in_distribution"],
+        "best_checkpoint_test": best_checkpoint_metrics["test_held_out_rules"],
     }
 
 
