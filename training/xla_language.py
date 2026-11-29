@@ -96,9 +96,9 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
     model = NOLFieldNetwork(model_config).to(device)
     torch.manual_seed(seed + 100003 * (rank + 1))
 
-    english_train = EnglishNegativeDataset(english_dir, "train")
-    english_validation = EnglishNegativeDataset(english_dir, "validation")
-    english_test = EnglishNegativeDataset(english_dir, "test")
+    english_train = EnglishNegativeDataset(english_dir, "train", validate_metadata=(rank == 0))
+    english_validation = EnglishNegativeDataset(english_dir, "validation", validate_metadata=(rank == 0))
+    english_test = EnglishNegativeDataset(english_dir, "test", validate_metadata=(rank == 0))
     logic_train = PaddedProceduralDataset(logic_dir, "train", model_config.max_seq_len)
     logic_validation = PaddedProceduralDataset(logic_dir, "validation", model_config.max_seq_len)
     logic_test = PaddedProceduralDataset(logic_dir, "test", model_config.max_seq_len)
