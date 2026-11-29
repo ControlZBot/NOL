@@ -42,6 +42,8 @@ def test_language_tpu_profile_uses_1024_byte_context_and_eight_core_budget():
     trainer = (ROOT / "training/xla_language.py").read_text(encoding="utf-8")
     assert "nol-language-tpu-preflight-complete" in trainer
     assert '"optimizer_step_called": False' in trainer
+    assert trainer.index("xm.reduce_gradients(optimizer)") < trainer.index("clipping = clip_gradients_", trainer.index("while step < max_steps"))
+    assert "optimizer.step()" in trainer and "xm.mark_step()" in trainer
 
 
 def test_language_and_corpus_preparation_notebooks_compile():
@@ -67,6 +69,7 @@ def test_language_training_mode_is_explicitly_gated_and_detached():
     source = (ROOT / ".github/workflows/kaggle-runner.yml").read_text(encoding="utf-8")
     assert "language_train requires research_dataset_id" in source
     assert 'CONFIRM_FULL_TRAINING" == "true"' in source
+    assert 'if mode != "prepare_corpus" and not found_source_sha:' in source
     assert "kaggle_english_logic_tpu_v5e8.ipynb" in source
     assert "checkpoint_final[.]pt" in source
     assert "preflight[.]json" in source
