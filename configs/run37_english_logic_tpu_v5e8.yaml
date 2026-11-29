@@ -43,6 +43,8 @@ training:
   output_dir: /kaggle/working/nol_english_logic
 data:
   format: english_lexicon_plus_procedural_logic
+  source_profile: wikimedia_wikipedia_20231101_en
+  source_revision: ad5752b5e625abfcdeefe5ae0ad2c3721c4b2619
   target_raw_corpus_bytes: 1073741824
   minimum_raw_corpus_bytes: 1073741824
   stride_bytes: 512
