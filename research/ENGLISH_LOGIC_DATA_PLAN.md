@@ -20,7 +20,7 @@ data/language_constraints.py builds a byte-level lexicon trie from the training 
 
 This signal is intentionally limited:
 - it teaches spelling continuations for words in the training lexicon and word-boundary behavior;
-- at a new word start, all lowercase letters remain permitted, so the lexicon does not close the first character of the vocabulary;
+- at a new word start, all printable ASCII bytes remain permitted, so the lexicon does not close the first character of the vocabulary;
 - unknown word prefixes are skipped rather than treating unobserved bytes as invalid;
 - it does not teach word frequency, full syntax, meaning, factual correctness, or discourse;
 - a lexicon-derived allowed set is not a semantic oracle.
