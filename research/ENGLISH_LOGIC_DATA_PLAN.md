@@ -2,7 +2,7 @@
 
 ## Chosen starter corpus
 
-The initial English source is WikiText-103 raw v1, a character-preserving dataset derived from verified Good and Featured English Wikipedia articles. The dataset card reports roughly 100 million tokens and about 549 MB of generated text, with roughly 546.5 MB in the training split. It retains case, punctuation, and numbers, making it more suitable for byte-level experiments than a word-tokenized dataset.
+The initial English source is WikiText-103 raw v1 pinned to upstream dataset revision `00aa25585682d4957f9e86edc73f59be7419af99`, a character-preserving dataset derived from verified Good and Featured English Wikipedia articles. The dataset card reports roughly 100 million tokens and about 549 MB of generated text, with roughly 546.5 MB in the training split. It retains case, punctuation, and numbers, making it more suitable for byte-level experiments than a word-tokenized dataset.
 
 The corpus importer is tools/import_wikitext103.py. It groups article text into 80 shards and writes per-shard article-title hashes so the builder can verify that no source article crosses train/validation/test splits. The Kaggle preparation notebook emits the same manifest schema. It also repairs common WikiText tokenization artifacts such as @-@ and -LRB-. It writes:
 - raw_text/*.txt — source text shards;
