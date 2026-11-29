@@ -67,7 +67,7 @@ def _write_checkpoint(path, model, optimizer, step, epoch, batch_offset,
             "seed": int(seed),
             "data_contract_sha256": contract_hash,
             "backend": "torch_xla_pjrt_replicated_data_parallel",
-            "world_size": int(xm.xrt_world_size()),
+            "world_size": int(__import__("torch_xla.runtime", fromlist=["world_size"]).world_size()),
         }
         temporary = path.with_suffix(path.suffix + ".tmp")
         torch.save(payload, temporary)
@@ -357,7 +357,7 @@ def _worker(index, config_path, data_dir, resume_path):
                 "steps_completed": step, "world_size": world_size,
                 "device": str(device), "elapsed_seconds": time.monotonic() - started,
                 "model_parameters": model.parameter_count(),
-                "precision": precision, "objective": objective,
+                "precision": precision, "objective": objective,\n                "best_validation_loss": best_validation_loss,\n                "global_batch_size": batch_size * accumulation * world_size,\n                "nominal_example_presentations": step * batch_size * accumulation * world_size,\n                "approximate_dataset_passes": (step * batch_size * accumulation * world_size) / len(train_data),
                 "data_contract_sha256": contract_hash,
                 "metrics": final_metrics,
             }
