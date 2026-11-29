@@ -40,7 +40,7 @@ def clean_wikipedia_text(raw_text: str) -> str:
         raise RuntimeError("Install mwparserfromhell==0.7.2 to remove Wikipedia markup safely") from exc
     parsed = mwparserfromhell.parse(str(raw_text))
     body = parsed.strip_code(normalize=True, collapse=True)
-    body = re.sub(r"\\s+", " ", body).strip()
+    body = re.sub(r"\s+", " ", body).strip()
     return body
 
 
