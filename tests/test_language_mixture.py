@@ -80,3 +80,32 @@ def test_mixture_length_is_divisible_by_eight_for_distributed_sampling():
     assert len(mixed) % 8 == 0
     values = [mixed[index][0] for index in range(len(mixed))]
     assert values.count("logic") * 99 == values.count("english")
+
+
+
+def test_padded_procedural_examples_match_english_negative_label_shape(monkeypatch, tmp_path):
+    import training.language as language
+
+    class FakeProceduralBase(Dataset):
+        tokens = np.zeros((1, 6), dtype=np.uint16)
+
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, index):
+            tokens = torch.tensor([256, 97, 98, 99, 100, 101], dtype=torch.long)
+            ids = torch.zeros((6, 4), dtype=torch.long)
+            mask = torch.zeros((6, 4), dtype=torch.bool)
+            ids[-1, :2] = torch.tensor([7, 8])
+            mask[-1, :2] = True
+            return tokens, ids, mask
+
+    monkeypatch.setattr(language, "ProceduralNegativeDataset", lambda *_args: FakeProceduralBase())
+    dataset = language.PaddedProceduralDataset(tmp_path, "train", sequence_bytes=1024)
+    tokens, ids, mask = dataset[0]
+    assert tokens.shape == (1024,)
+    assert tokens[0].item() == 256
+    assert ids.shape == mask.shape == (1, 255)
+    assert ids[0, :2].tolist() == [7, 8]
+    assert mask[0, :2].tolist() == [True, True]
+    assert not mask[0, 2:].any()
