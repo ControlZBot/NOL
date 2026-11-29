@@ -1,0 +1,67 @@
+import ast
+import json
+from pathlib import Path
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_language_trainer_and_data_modules_compile_without_eager_xla_import():
+    for relative in (
+        "training/xla_language.py",
+        "training/language.py",
+        "data/language_constraints.py",
+        "tools/import_wikitext103.py",
+    ):
+        source = (ROOT / relative).read_text(encoding="utf-8")
+        compile(source, relative, "exec")
+    tree = ast.parse((ROOT / "training/xla_language.py").read_text(encoding="utf-8"))
+    eager_imports = {
+        alias.name for node in ast.walk(tree) if isinstance(node, ast.Import)
+        for alias in node.names
+    }
+    assert "torch_xla" not in eager_imports
+
+
+def test_language_tpu_profile_uses_1024_byte_context_and_eight_core_budget():
+    config = yaml.safe_load(
+        (ROOT / "configs/run37_english_logic_tpu_v5e8.yaml").read_text(encoding="utf-8")
+    )
+    assert config["model"]["max_seq_len"] == 1024
+    assert config["model"]["output_vocab_size"] == 256
+    assert config["data"]["format"] == "english_lexicon_plus_procedural_logic"
+    assert config["data"]["target_raw_corpus_bytes"] == 1_073_741_824
+    assert config["data"]["min_source_documents"] >= 30
+    assert config["data"]["english_per_logic"] == 99
+    assert config["training"]["max_steps"] == 1_000_000
+    assert config["training"]["wallclock_seconds"] == 27_000
+    assert config["training"]["precision"] == "bf16"
+    assert config["training"]["eval_batch_size"] > config["training"]["batch_size"]
+
+
+def test_language_and_corpus_preparation_notebooks_compile():
+    for relative in (
+        "notebooks/kaggle_english_logic_tpu_v5e8.ipynb",
+        "notebooks/prepare_wikitext103_corpus.ipynb",
+    ):
+        notebook = json.loads((ROOT / relative).read_text(encoding="utf-8"))
+        assert notebook["nbformat"] == 4
+        for index, cell in enumerate(notebook["cells"]):
+            if cell.get("cell_type") == "code":
+                compile("".join(cell.get("source", [])), f"{relative}:cell-{index}", "exec")
+
+
+def test_language_training_mode_is_explicitly_gated_and_detached():
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/kaggle-runner.yml").read_text(encoding="utf-8")
+    )
+    events = workflow.get("on", workflow.get(True))
+    options = events["workflow_dispatch"]["inputs"]["mode"]["options"]
+    assert "language_train" in options
+    source = (ROOT / ".github/workflows/kaggle-runner.yml").read_text(encoding="utf-8")
+    assert "language_train requires research_dataset_id" in source
+    assert 'CONFIRM_FULL_TRAINING" == "true"' in source
+    assert "kaggle_english_logic_tpu_v5e8.ipynb" in source
+    assert "checkpoint_final[.]pt" in source
