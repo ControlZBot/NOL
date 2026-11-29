@@ -294,7 +294,9 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
                 }, indent=2), encoding="utf-8")
         xm.rendezvous("nol-language-initial-validation")
 
-        while step < max_steps:
+        if elapsed_total() >= wallclock_seconds:
+            stop_reason = "wallclock_budget_reached"
+        while step < max_steps and elapsed_total() < wallclock_seconds:
             step_started = time.monotonic()
             batches = []
             for _ in range(accumulation):
@@ -414,6 +416,8 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
                     stop_reason = "wallclock_budget_reached"
                     break
 
+        if step < max_steps and elapsed_total() >= wallclock_seconds:
+            stop_reason = "wallclock_budget_reached"
         _checkpoint(
             output_dir / "checkpoint_latest.pt", model, optimizer,
             step - 1, epoch, batch_offset, config, seed, contract_hash, xm,
