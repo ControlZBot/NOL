@@ -154,3 +154,12 @@ This changes relative emphasis only among negative labels. It does not create po
 - **Gradient geometry:** an optional per-layer sketch tracks cosine similarity between successive optimizer-step gradient signatures. It is diagnostic only and never modifies gradients. The signature is an approximation based on per-parameter chunk means, not an exact full-gradient cosine. The target config enables 16 chunks.
 
 These mechanisms are experimental. Curriculum ordering can change which negative examples are seen early; adaptive pressure changes relative emphasis among negative labels; gradient geometry adds measurement overhead. Their effects must be isolated with ablations and multiple seeds before interpreting any training result.
+
+
+## Neural Activation Pathway Search (NAPS) prototype
+
+NAPS is a separate, bounded research utility; it is not another layer in the ordinary NCFN forward pass and is not part of the current negative-only training objective. It accepts an already-causal NCFN activation tensor shaped `[batch, time, dim]`, adds one learned branch code per candidate pathway, and evolves each branch for a fixed number of steps. When attached to an NCFN, it reuses the exact selected `ConstraintFieldLayer` object and its parameters; a small standalone transition exists for isolated mechanism tests.
+
+The returned trajectory has shape `[steps + 1, batch, branches, time, dim]`. The prototype does not rank, prune, merge, or verify pathways; it does not decode an answer or determine correctness. Its causal behavior depends on receiving causal features and using a causal shared layer. The current procedural trainer does not train NAPS end-to-end or use it to alter the loss.
+
+See [the NAPS prototype note](research/NAPS_PROTOTYPE.md) for the implementation boundary, tests, planned evaluations, and evidence required before deeper integration.
