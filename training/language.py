@@ -160,7 +160,14 @@ class PaddedProceduralDataset(Dataset):
         padded = torch.full((self.sequence_bytes,), ord(" "), dtype=torch.long)
         padded[0] = 256
         padded[-context.numel():] = context
-        return padded, ids[-1:], mask[-1:]
+        source_ids, source_mask = ids[-1:], mask[-1:]
+        if source_ids.shape[-1] > 255:
+            raise ValueError("procedural negative set exceeds byte-vocabulary capacity")
+        padded_ids = torch.zeros((1, 255), dtype=torch.long)
+        padded_mask = torch.zeros((1, 255), dtype=torch.bool)
+        padded_ids[:, :source_ids.shape[-1]] = source_ids
+        padded_mask[:, :source_mask.shape[-1]] = source_mask
+        return padded, padded_ids, padded_mask
 
 
 class EnglishLogicMixture(Dataset):
