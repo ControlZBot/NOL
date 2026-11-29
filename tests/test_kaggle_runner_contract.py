@@ -60,12 +60,15 @@ def test_long_training_submission_is_detached_and_collect_mode_is_guarded():
 
     assert "          - collect" in workflow_text
     assert "KAGGLE_TIMEOUT=43200" in workflow_text
-    assert 'file_pattern=r"(test_report[.]json|metrics[.]jsonl|data_contract[.]json|best_validation[.]json|representation_probe[.]json|per_rule_curves[.](json|csv))$"' in workflow_text
+    assert "checkpoint_final[.]pt" in workflow_text
+    assert "english_dataset_snapshot[.]zip" in workflow_text
+    assert "logic_dataset_snapshot[.]zip" in workflow_text
+    assert "source_corpus_bytes[.]json" in workflow_text
     assert by_name["Wait for Kaggle completion"]["if"] == (
-        "env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'collect'"
+        "env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'tpu_train' && env.SELECTED_MODE != 'language_train' && env.SELECTED_MODE != 'collect'"
     )
     assert by_name["Download compact evaluation report only"]["if"] == (
-        "always() && env.SELECTED_MODE != 'train'"
+        "always() && env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'tpu_train' && env.SELECTED_MODE != 'language_train'"
     )
     assert by_name["Verify Kaggle run completed before collecting"]["if"] == (
         "env.SELECTED_MODE == 'collect'"
