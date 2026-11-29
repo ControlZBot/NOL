@@ -37,7 +37,7 @@ def _write_fixture(root: Path):
     manifest.write_text(
         "relative_path,title,source_url,accessed_on,rights_status,review_notes,reviewed_by_role,reviewed_on,jurisdiction_reviewed,rights_evidence\n"
         + "".join(
-            f"{name},{name},https://example.org/{name},2026-11-29,public_domain_reviewed,fixture,adult reviewer,2026-11-29,fixture jurisdiction,fixture only\n"
+            f"{name},{name},https://example.org/{name},2026-11-29,public_domain_reviewed,fixture,adult reviewer,2026-11-29,Romania/EU,fixture only\n"
             for name in ("a.txt", "b.txt", "c.txt")
         ),
         encoding="utf-8",
@@ -50,7 +50,7 @@ def test_builder_writes_auditable_negative_only_arrays(tmp_path):
     out = tmp_path / "out"
     manifest = build_dataset(
         raw_dir, source_manifest, out, stride=64,
-        max_samples_per_split=100, min_document_bytes=100,
+        max_samples_per_split=100, min_document_bytes=100, min_source_documents=3,
     )
     assert manifest["format"] == "nol_english_negative_v1"
     assert manifest["objective_contract"]["optimizer_receives_positive_targets"] is False
@@ -77,5 +77,5 @@ def test_manifest_rejects_unreviewed_sources(tmp_path):
     with pytest.raises(ValueError):
         build_dataset(
             raw_dir, source_manifest, tmp_path / "out",
-            stride=64, min_document_bytes=100,
+            stride=64, min_document_bytes=100, min_source_documents=3,
         )
