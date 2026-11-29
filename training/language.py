@@ -164,7 +164,7 @@ class PaddedProceduralDataset(Dataset):
 
 
 class EnglishLogicMixture(Dataset):
-    """Deterministic 95:5 English/logic mixture with distributed-sampler support."""
+    """Deterministic configurable English/logic mixture with distributed-sampler support."""
 
     def __init__(self, english: Dataset, logic: Dataset, english_per_logic: int = 19):
         if len(english) < english_per_logic or len(logic) < 1:
