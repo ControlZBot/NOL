@@ -1,0 +1,62 @@
+name: NOL software checks
+
+# Keep the active source-audit branch covered by the complete software suite.
+
+on:
+  push:
+    branches:
+      - develop
+      - research/negative-provenance-v0.13
+      - automation/kaggle-profile-runner
+      - research/unified-constraint-architecture-v0.14
+      - research/unified-nol-ecosystem-v0.16
+      - research/current-source-audit
+      - research/procedural-full-vocabulary-constraints
+      - research/negative-objective-diagnostics
+  pull_request:
+    branches:
+      - main
+      - develop
+      - research/negative-provenance-v0.13
+      - automation/kaggle-profile-runner
+      - research/parallel-experience-system-v0.15
+
+concurrency:
+  group: nol-software-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run tests
+        run: python -m pytest -q
+      - name: Generate procedural constraint smoke data
+        run: python -m data.procedural_constraints --output_dir /tmp/nol-procedural-smoke --per_rule 2
+      - name: Run procedural negative-only and NAPS CPU smoke
+        run: python tools/smoke_procedural_constraints.py --data_dir /tmp/nol-procedural-smoke --steps 2 --device cpu
+      - name: Generate Run 33 contextual inference smoke data
+        run: python tools/generate_contextual_dataset.py --output_dir /tmp/nol-run33-contextual-smoke --per_rule 5 --train_per_rule 5 --demonstrations 4
+      - name: Run Run 33 negative-only CPU smoke
+        run: python tools/train_contextual.py --config configs/run33_contextual_cpu_smoke.yaml --data_dir /tmp/nol-run33-contextual-smoke
+      - name: Compile Python modules
+        run: python -m compileall -q architecture objectives data training evaluation tools nol tests
+      - name: Verify target architecture
+        run: python tools/check_params.py --config configs/nol100.yaml
+      - name: Validate matched experiment matrix
+        run: python tools/validate_experiment_matrix.py
+      - name: Validate Kaggle notebook
+        run: python -c "import json; json.load(open('notebooks/kaggle_train.ipynb', encoding='utf-8')); print('Notebook JSON is valid')"

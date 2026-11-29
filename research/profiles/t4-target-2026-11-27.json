@@ -1,0 +1,67 @@
+{
+  "profile_date": "2026-11-27",
+  "workflow_run_id": 46040597876,
+  "workflow_run_url": "https://github.com/ControlZBot/NOL/actions/runs/46040597876",
+  "host_accelerators": [
+    "Tesla T4",
+    "Tesla T4"
+  ],
+  "active_device": "cuda:0",
+  "device": "cuda",
+  "device_type": "cuda",
+  "device_name": "Tesla T4",
+  "torch_version": "2.11.0+cu130",
+  "config_sha256": "76526554e9750fe06f446e33c276978ee5c5ff46fef0d158ea8071588dbb390f",
+  "parameters": 103659376,
+  "microbatch_size": 1,
+  "gradient_accumulation": 8,
+  "effective_sequences_per_optimizer_step": 8,
+  "sequence_length": 1024,
+  "profile_steps": 5,
+  "warmup_steps": 2,
+  "objective": {
+    "name": "log_probability_margin",
+    "margin": 0.001953125
+  },
+  "mean_optimizer_step_seconds": 2.286403332399999,
+  "mean_microbatch_seconds": 0.2858004165499999,
+  "losses": [
+    0.0047043944578035735,
+    0.0005666208307957277,
+    0.0008971587594714947,
+    0.00037582900404231623,
+    0.000960650650995376
+  ],
+  "gradient_norms_before_clip": [
+    1.3069220781326294,
+    0.5634405016899109,
+    0.7429094910621643,
+    0.4747111201286316,
+    0.598734438419342
+  ],
+  "active_fractions": [
+    0.029614381375722587,
+    0.005943693337030709,
+    0.014236425049602985,
+    0.007447187323123217,
+    0.014671995537355542
+  ],
+  "all_steps_had_nonzero_gradient": true,
+  "all_losses_finite": true,
+  "all_gradient_norms_finite": true,
+  "sequences_per_second": 3.498945215235728,
+  "input_positions_per_second": 3582.9199004013853,
+  "amp_enabled": true,
+  "peak_cuda_allocated_gib": 1.992629051208496,
+  "peak_cuda_reserved_gib": 2.201171875,
+  "total_cuda_memory_gib": 14.56219482421875,
+  "free_cuda_memory_after_profile_gib": 12.21759033203125,
+  "optimizer_compute_lower_bound_hours_at_10000_steps": 6.351120367777775,
+  "limitations": [
+    "Disposable synthetic negative-only profile; no real corpus was loaded.",
+    "No research training or persistent checkpoint was created.",
+    "Only CUDA device 0 was used; the second T4 was not combined with it.",
+    "Curriculum scoring, adaptive negative pressure, gradient geometry, validation, checkpoint serialization, and final test evaluation were not profiled.",
+    "The five measured optimizer steps are a short resource sample, not a long-run stability test."
+  ]
+}

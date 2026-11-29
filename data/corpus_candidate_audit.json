@@ -1,0 +1,10 @@
+{
+  "candidate_count": 31,
+  "unique_ebook_ids": 31,
+  "duplicate_ebook_ids": [],
+  "structural_screen_passed": true,
+  "invalid_candidates": [],
+  "rights_reviewed_count": 0,
+  "research_ready": false,
+  "reason": "All entries are candidates only. Each exact ebook header, edition, contributor/illustrator rights, and Romanian/EU copyright status must be reviewed."
+}
