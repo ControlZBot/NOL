@@ -65,7 +65,7 @@ def strip_gutenberg_boilerplate(raw: bytes) -> bytes:
     return normalize_english("\n".join(line.rstrip() for line in lines).encode("utf-8"))
 
 
-def load_documents(input_dir: Path, manifest_path: Path, min_bytes: int):
+def load_documents(input_dir: Path, manifest_path: Path, min_bytes: int, min_source_documents: int):
     records = load_source_manifest(manifest_path)
     paths = sorted(input_dir.rglob("*.txt"))
     relative_paths = [path.relative_to(input_dir).as_posix() for path in paths]
@@ -73,6 +73,13 @@ def load_documents(input_dir: Path, manifest_path: Path, min_bytes: int):
     documents, seen = [], set()
     for path in paths:
         relative = path.relative_to(input_dir).as_posix()
+        provenance = records[relative]
+        reviewer_role = provenance['reviewed_by_role'].lower()
+        if not any(marker in reviewer_role for marker in ('adult', 'parent', 'guardian', 'lawyer', 'attorney', 'librarian', 'rights reviewer')):
+            raise ValueError(f'rights reviewer for {relative} must be identified as an adult/qualified reviewer')
+        jurisdiction = provenance['jurisdiction_reviewed'].lower()
+        if 'romania' not in jurisdiction and 'eu' not in jurisdiction and 'european union' not in jurisdiction:
+            raise ValueError(f'rights review for {relative} must cover Romania or the EU')
         raw_original = path.read_bytes()
         normalized = strip_gutenberg_boilerplate(raw_original)
         digest = hashlib.sha256(normalized).hexdigest()
@@ -82,10 +89,10 @@ def load_documents(input_dir: Path, manifest_path: Path, min_bytes: int):
         documents.append({
             "path": relative, "bytes": normalized, "sha256": digest,
             "raw_sha256": hashlib.sha256(raw_original).hexdigest(),
-            "provenance": records[relative],
+            "provenance": provenance,
         })
-    if len(documents) < 3:
-        raise ValueError(f"need at least 3 unique reviewed documents; found {len(documents)}")
+    if len(documents) < min_source_documents:
+        raise ValueError(f"need at least {min_source_documents} unique reviewed documents; found {len(documents)}")
     return documents
 
 
@@ -146,7 +153,9 @@ def allowed_next_bytes(context: bytes, trie):
         allowed = {byte for byte in node if isinstance(byte, int)}
         return (allowed, "word_interior") if allowed else None
     if context and context[-1] in BOUNDARY_BYTES:
-        return {byte for byte in trie if isinstance(byte, int)}, "word_start"
+        # Any lowercase English letter may begin a word, including words not
+        # present in the training lexicon. Do not close the vocabulary at starts.
+        return set(range(ord('a'), ord('z') + 1)), "word_start"
     return None
 
 
@@ -238,12 +247,12 @@ def _write_split(output_dir: Path, split_name: str, documents, trie, *,
 
 def build_dataset(input_dir, source_manifest, output_dir, *, stride=1024,
                   max_samples_per_split=1_000_000, min_word_frequency=1,
-                  min_document_bytes=2048, seed=1337):
+                  min_document_bytes=2048, min_source_documents=30, seed=1337):
     input_dir, output_dir = Path(input_dir), Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     if stride < 1 or max_samples_per_split < 1:
         raise ValueError("stride and max_samples_per_split must be positive")
-    documents = load_documents(input_dir, Path(source_manifest), min_document_bytes)
+    documents = load_documents(input_dir, Path(source_manifest), min_document_bytes, min_source_documents)
     splits = split_documents(documents, seed)
     trie, word_counts = build_trie(splits["train"], min_word_frequency)
     reports = {}
@@ -257,7 +266,7 @@ def build_dataset(input_dir, source_manifest, output_dir, *, stride=1024,
         "input_vocab_size": 257, "output_vocab_size": 256,
         "sequence_bytes": SEQUENCE_BYTES, "context_bytes": CONTEXT_BYTES,
         "stride_bytes": stride, "seed": seed,
-        "min_word_frequency": min_word_frequency,
+        "min_word_frequency": min_word_frequency,\n        "min_source_documents": min_source_documents,
         "lexicon_words": len(word_counts),
         "document_level_splits": {
             name: [doc["path"] for doc in rows] for name, rows in splits.items()
@@ -296,14 +305,14 @@ def main():
     parser.add_argument("--stride", type=int, default=1024)
     parser.add_argument("--max_samples_per_split", type=int, default=1_000_000)
     parser.add_argument("--min_word_frequency", type=int, default=1)
-    parser.add_argument("--min_document_bytes", type=int, default=2048)
+    parser.add_argument("--min_document_bytes", type=int, default=2048)\n    parser.add_argument("--min_source_documents", type=int, default=30)
     parser.add_argument("--seed", type=int, default=1337)
     args = parser.parse_args()
     manifest = build_dataset(
         args.input_dir, args.source_manifest, args.output_dir,
         stride=args.stride, max_samples_per_split=args.max_samples_per_split,
         min_word_frequency=args.min_word_frequency,
-        min_document_bytes=args.min_document_bytes, seed=args.seed,
+        min_document_bytes=args.min_document_bytes,\n        min_source_documents=args.min_source_documents, seed=args.seed,
     )
     print(json.dumps({
         "format": manifest["format"], "lexicon_words": manifest["lexicon_words"],
