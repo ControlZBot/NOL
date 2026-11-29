@@ -44,6 +44,11 @@ def test_language_tpu_profile_uses_1024_byte_context_and_eight_core_budget():
     assert '"optimizer_step_called": False' in trainer
     assert trainer.index("xm.reduce_gradients(optimizer)") < trainer.index("clipping = clip_gradients_", trainer.index("while step < max_steps"))
     assert "optimizer.step()" in trainer and "xm.mark_step()" in trainer
+    assert "loss_values_finite" in trainer
+    assert "if not torch.isfinite(loss.detach()).all()" not in trainer
+    objectives = (ROOT / "objectives/set_mass.py").read_text(encoding="utf-8")
+    assert "class_counts.scatter_add_" in objectives
+    assert "if bool(mask.any())" not in objectives
     assert '"best_validation_score": float(best_validation_score)' in trainer
     assert '"elapsed_seconds": float(elapsed_seconds)' in trainer
     assert 'while step < max_steps and elapsed_total() < wallclock_seconds:' in trainer
