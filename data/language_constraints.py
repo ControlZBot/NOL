@@ -1,0 +1,316 @@
+"""Build byte-level English negative constraints from a reviewed text corpus.
+
+The observed next byte is used only by the offline builder to check that it
+belongs to the lexicon-derived permitted set. It is never stored in the
+training arrays or passed to the optimizer. This creates a narrow spelling and
+word-boundary signal, not a complete English grammar or semantic validator.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import random
+import re
+from pathlib import Path
+
+import numpy as np
+
+from data.source_manifest import load_source_manifest, match_source_records
+
+BOS = 256
+CONTEXT_BYTES = 1023
+SEQUENCE_BYTES = CONTEXT_BYTES + 1
+NEGATIVE_WIDTH = 255
+WORD_RE = re.compile(rb"[a-z]+(?:'[a-z]+)*$")
+TOKEN_RE = re.compile(rb"[a-z]+(?:'[a-z]+)*")
+BOUNDARY_BYTES = set(b" \t\r\n.,!?;:-'\"()[]{}")
+
+
+def normalize_english(raw: bytes) -> bytes:
+    text = raw.decode("utf-8", errors="replace")
+    replacements = {
+        "\ufeff": "", "\u2018": "'", "\u2019": "'", "\u201c": '"',
+        "\u201d": '"', "\u2013": "-", "\u2014": "-", "\u2026": "...",
+        "\u00a0": " ",
+    }
+    for old, new in replacements.items():
+        text = text.replace(old, new)
+    text = text.lower()
+    text = "".join(ch if ord(ch) < 128 else " " for ch in text)
+    text = re.sub(r"[^a-z0-9\s.,!?;:'\"()\[\]{}:-]", " ", text)
+    text = re.sub(r"[ \t]+", " ", text)
+    return text.encode("ascii", errors="strict")
+
+
+def strip_gutenberg_boilerplate(raw: bytes) -> bytes:
+    text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    lines = text.splitlines()
+    start_markers = (
+        "*** START OF THE PROJECT GUTENBERG EBOOK",
+        "*** START OF THIS PROJECT GUTENBERG EBOOK",
+    )
+    end_markers = (
+        "*** END OF THE PROJECT GUTENBERG EBOOK",
+        "*** END OF THIS PROJECT GUTENBERG EBOOK",
+    )
+    start = next((i for i, line in enumerate(lines) if line.strip().startswith(start_markers)), None)
+    end = next((i for i, line in enumerate(lines) if line.strip().startswith(end_markers)), None)
+    if start is not None:
+        lines = lines[start + 1:]
+        if end is not None:
+            end -= start + 1
+    if end is not None and end >= 0:
+        lines = lines[:end]
+    return normalize_english("\n".join(line.rstrip() for line in lines).encode("utf-8"))
+
+
+def load_documents(input_dir: Path, manifest_path: Path, min_bytes: int):
+    records = load_source_manifest(manifest_path)
+    paths = sorted(input_dir.rglob("*.txt"))
+    relative_paths = [path.relative_to(input_dir).as_posix() for path in paths]
+    match_source_records(relative_paths, records)
+    documents, seen = [], set()
+    for path in paths:
+        relative = path.relative_to(input_dir).as_posix()
+        raw_original = path.read_bytes()
+        normalized = strip_gutenberg_boilerplate(raw_original)
+        digest = hashlib.sha256(normalized).hexdigest()
+        if len(normalized) < min_bytes or digest in seen:
+            continue
+        seen.add(digest)
+        documents.append({
+            "path": relative, "bytes": normalized, "sha256": digest,
+            "raw_sha256": hashlib.sha256(raw_original).hexdigest(),
+            "provenance": records[relative],
+        })
+    if len(documents) < 3:
+        raise ValueError(f"need at least 3 unique reviewed documents; found {len(documents)}")
+    return documents
+
+
+def split_documents(documents, seed: int):
+    shuffled = list(documents)
+    random.Random(seed).shuffle(shuffled)
+    n = len(shuffled)
+    n_train = max(1, int(n * 0.8))
+    n_val = max(1, int(n * 0.1))
+    if n_train + n_val >= n:
+        n_train, n_val = n - 2, 1
+    return {
+        "train": shuffled[:n_train],
+        "validation": shuffled[n_train:n_train + n_val],
+        "test": shuffled[n_train + n_val:],
+    }
+
+
+def build_trie(documents, min_word_frequency: int = 1):
+    counts = {}
+    for document in documents:
+        for word in TOKEN_RE.findall(document["bytes"]):
+            counts[word] = counts.get(word, 0) + 1
+    trie = {}
+    for word, count in counts.items():
+        if count < min_word_frequency:
+            continue
+        node = trie
+        for byte in word:
+            node = node.setdefault(byte, {})
+        node[None] = {}
+    if not trie:
+        raise ValueError("training documents produced an empty English lexicon")
+    return trie, counts
+
+
+def _trie_node(trie, prefix: bytes):
+    node = trie
+    for byte in prefix:
+        child = node.get(byte)
+        if child is None:
+            return None
+        node = child
+    return node
+
+
+def allowed_next_bytes(context: bytes, trie):
+    match = WORD_RE.search(context)
+    prefix = match.group(0) if match else b""
+    if prefix:
+        node = _trie_node(trie, prefix)
+        if node is None:
+            return None
+        if None in node:
+            allowed = set(BOUNDARY_BYTES)
+            allowed.update(byte for byte in node if isinstance(byte, int))
+            return allowed, "word_end_or_extension"
+        allowed = {byte for byte in node if isinstance(byte, int)}
+        return (allowed, "word_interior") if allowed else None
+    if context and context[-1] in BOUNDARY_BYTES:
+        return {byte for byte in trie if isinstance(byte, int)}, "word_start"
+    return None
+
+
+def _candidate_positions(document: bytes, stride: int):
+    for position in range(CONTEXT_BYTES, len(document), stride):
+        yield position
+
+
+def _write_split(output_dir: Path, split_name: str, documents, trie, *,
+                 stride: int, max_samples: int, seed: int):
+    capacity = min(
+        max_samples,
+        sum(max(0, (len(doc["bytes"]) - CONTEXT_BYTES + stride - 1) // stride)
+            for doc in documents),
+    )
+    if capacity < 1:
+        raise ValueError(f"split {split_name} has no eligible context windows")
+    tokens = np.lib.format.open_memmap(
+        output_dir / f"tokens_{split_name}.npy", mode="w+",
+        dtype=np.uint16, shape=(capacity, SEQUENCE_BYTES),
+    )
+    negative_ids = np.lib.format.open_memmap(
+        output_dir / f"negative_class_ids_{split_name}.npy", mode="w+",
+        dtype=np.uint16, shape=(capacity, 1, NEGATIVE_WIDTH),
+    )
+    negative_mask = np.lib.format.open_memmap(
+        output_dir / f"negative_id_mask_{split_name}.npy", mode="w+",
+        dtype=np.bool_, shape=(capacity, 1, NEGATIVE_WIDTH),
+    )
+    metadata_path = output_dir / f"constraints_{split_name}.jsonl"
+    rng = random.Random(seed)
+    order = list(documents)
+    rng.shuffle(order)
+    row, skipped = 0, 0
+    with metadata_path.open("w", encoding="utf-8") as handle:
+        for document in order:
+            raw = document["bytes"]
+            for position in _candidate_positions(raw, stride):
+                if row >= capacity:
+                    break
+                context = raw[position - CONTEXT_BYTES:position]
+                observed_byte = raw[position]
+                result = allowed_next_bytes(context, trie)
+                if result is None:
+                    skipped += 1
+                    continue
+                allowed, constraint_type = result
+                if observed_byte not in allowed:
+                    skipped += 1
+                    continue
+                forbidden = [value for value in range(256) if value not in allowed]
+                if not forbidden or len(forbidden) > NEGATIVE_WIDTH:
+                    skipped += 1
+                    continue
+                tokens[row, 0] = BOS
+                tokens[row, 1:] = np.frombuffer(context, dtype=np.uint8).astype(np.uint16)
+                negative_ids[row, 0, :len(forbidden)] = forbidden
+                negative_mask[row, 0, :len(forbidden)] = True
+                if len(forbidden) < NEGATIVE_WIDTH:
+                    negative_ids[row, 0, len(forbidden):] = 0
+                    negative_mask[row, 0, len(forbidden):] = False
+                handle.write(json.dumps({
+                    "split": split_name, "row": row,
+                    "source_path": document["path"],
+                    "source_sha256": document["sha256"],
+                    "source_byte_offset": position,
+                    "constraint_type": constraint_type,
+                    "allowed_byte_count": len(allowed),
+                    "negative_byte_count": len(forbidden),
+                    "label_rule": "training_lexicon_prefix_trie_v1",
+                }, sort_keys=True) + "\n")
+                row += 1
+            if row >= capacity:
+                break
+    tokens.flush()
+    negative_ids.flush()
+    negative_mask.flush()
+    del tokens, negative_ids, negative_mask
+    if row < 1:
+        raise ValueError(f"split {split_name} produced no valid trie constraints")
+    return {
+        "samples": row, "capacity": capacity, "skipped_candidates": skipped,
+        "tokens_file": f"tokens_{split_name}.npy",
+        "negative_ids_file": f"negative_class_ids_{split_name}.npy",
+        "negative_mask_file": f"negative_id_mask_{split_name}.npy",
+        "metadata_file": metadata_path.name,
+    }
+
+
+def build_dataset(input_dir, source_manifest, output_dir, *, stride=1024,
+                  max_samples_per_split=1_000_000, min_word_frequency=1,
+                  min_document_bytes=2048, seed=1337):
+    input_dir, output_dir = Path(input_dir), Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    if stride < 1 or max_samples_per_split < 1:
+        raise ValueError("stride and max_samples_per_split must be positive")
+    documents = load_documents(input_dir, Path(source_manifest), min_document_bytes)
+    splits = split_documents(documents, seed)
+    trie, word_counts = build_trie(splits["train"], min_word_frequency)
+    reports = {}
+    for index, name in enumerate(("train", "validation", "test")):
+        reports[name] = _write_split(
+            output_dir, name, splits[name], trie, stride=stride,
+            max_samples=max_samples_per_split, seed=seed + index,
+        )
+    manifest = {
+        "format": "nol_english_negative_v1",
+        "input_vocab_size": 257, "output_vocab_size": 256,
+        "sequence_bytes": SEQUENCE_BYTES, "context_bytes": CONTEXT_BYTES,
+        "stride_bytes": stride, "seed": seed,
+        "min_word_frequency": min_word_frequency,
+        "lexicon_words": len(word_counts),
+        "document_level_splits": {
+            name: [doc["path"] for doc in rows] for name, rows in splits.items()
+        },
+        "source_documents": [
+            {
+                "path": doc["path"], "sha256": doc["sha256"],
+                "raw_sha256": doc["raw_sha256"], "bytes": len(doc["bytes"]),
+                "rights_status": doc["provenance"]["rights_status"],
+            }
+            for doc in documents
+        ],
+        "source_provenance_reviewed": True,
+        "splits": reports,
+        "objective_contract": {
+            "optimizer_receives_positive_targets": False,
+            "optimizer_receives_clean_next_byte": False,
+            "negative_labels": "complement of lexicon-trie permitted next-byte set",
+            "limitations": [
+                "lexicon spelling and word-boundary constraints only",
+                "not a complete English grammar",
+                "not semantic validity supervision",
+                "unlisted but valid words can be incorrectly excluded",
+            ],
+        },
+    }
+    (output_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return manifest
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input_dir", required=True)
+    parser.add_argument("--source_manifest", required=True)
+    parser.add_argument("--output_dir", required=True)
+    parser.add_argument("--stride", type=int, default=1024)
+    parser.add_argument("--max_samples_per_split", type=int, default=1_000_000)
+    parser.add_argument("--min_word_frequency", type=int, default=1)
+    parser.add_argument("--min_document_bytes", type=int, default=2048)
+    parser.add_argument("--seed", type=int, default=1337)
+    args = parser.parse_args()
+    manifest = build_dataset(
+        args.input_dir, args.source_manifest, args.output_dir,
+        stride=args.stride, max_samples_per_split=args.max_samples_per_split,
+        min_word_frequency=args.min_word_frequency,
+        min_document_bytes=args.min_document_bytes, seed=args.seed,
+    )
+    print(json.dumps({
+        "format": manifest["format"], "lexicon_words": manifest["lexicon_words"],
+        "source_documents": len(manifest["source_documents"]),
+        "splits": {key: value["samples"] for key, value in manifest["splits"].items()},
+    }, indent=2))
+
+
+if __name__ == "__main__":
+    main()
