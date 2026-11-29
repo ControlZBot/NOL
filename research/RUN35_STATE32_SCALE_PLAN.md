@@ -32,7 +32,9 @@ Only the procedural state-space and dataset allocation change.
 
 The input context remains 27 bytes, so model sequence length and architecture do not change.
 
-## Interpretation
+## Interpretation and diagnostic gates
+
+For this 32-state task, scale the output-diversity check to at least **24 of 32 state symbols** represented as top-1 predictions, with no one class exceeding 20% of predictions. Retain the other existing diagnostic targets: held-out top-1 legal accuracy at least 70%, forbidden mass at most 10%, legal mass at least 90%, out-of-alphabet mass at most 1%, confidence/correctness gap at most 10 percentage points, and train/held-out top-1 gap at most 15 percentage points. These are engineering gates for this research task, not universal laws.
 
 Run #34 presented 48,000 training examples over 1,152 unique examples (~41.7 dataset passes). Run #35 presents the same 48,000 examples over 6,144 unique contexts (~7.8 passes). This deliberately reduces repeated exposure while broadening state coverage. The state space also becomes harder, so compare per-rule metrics and forbidden mass, not just aggregate top-1.
 
