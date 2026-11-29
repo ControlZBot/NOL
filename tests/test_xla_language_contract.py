@@ -44,6 +44,11 @@ def test_language_tpu_profile_uses_1024_byte_context_and_eight_core_budget():
     assert '"optimizer_step_called": False' in trainer
     assert trainer.index("xm.reduce_gradients(optimizer)") < trainer.index("clipping = clip_gradients_", trainer.index("while step < max_steps"))
     assert "optimizer.step()" in trainer and "xm.mark_step()" in trainer
+    assert '"best_validation_score": float(best_validation_score)' in trainer
+    assert '"elapsed_seconds": float(elapsed_seconds)' in trainer
+    assert 'while step < max_steps and elapsed_total() < wallclock_seconds:' in trainer
+    assert '"final_checkpoint": final_metrics' in trainer
+    assert '"best_validation_checkpoint": best_checkpoint_metrics' in trainer
 
 
 def test_language_and_corpus_preparation_notebooks_compile():
