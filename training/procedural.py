@@ -558,17 +558,79 @@ def _build_procedural_optimizer(model, optimizer_config):
     )
 
 
+def _validate_procedural_manifest(manifest: dict, data_config: dict) -> None:
+    """Validate supported procedural dataset profiles against the requested run."""
+    supported = {
+        16: (
+            "procedural-goal-constraints-v3-rule-generalization",
+            "run32_balanced_rule_composition_v1",
+        ),
+        32: (
+            "procedural-goal-constraints-v4-state-space-scaling",
+            "run35_state32_rule_composition_v1",
+        ),
+    }
+    configured_state_count = data_config.get("state_count")
+    if configured_state_count is None:
+        # Legacy configs target the original 16-state procedural dataset.
+        configured_state_count = 16
+    if isinstance(configured_state_count, bool) or not isinstance(configured_state_count, int):
+        raise ValueError("procedural config data.state_count must be an integer")
+    expected = supported.get(configured_state_count)
+    if expected is None:
+        raise ValueError(f"unsupported procedural state_count={configured_state_count}")
+    expected_version, expected_profile = expected
+    if manifest.get("version") != expected_version:
+        raise ValueError(
+            f"procedural dataset version mismatch for state_count={configured_state_count}: "
+            f"expected {expected_version!r}, got {manifest.get('version')!r}"
+        )
+    if manifest.get("experiment_profile") != expected_profile:
+        raise ValueError(
+            f"procedural dataset profile mismatch for state_count={configured_state_count}: "
+            f"expected {expected_profile!r}"
+        )
+    if manifest.get("state_count") != configured_state_count:
+        raise ValueError("procedural manifest state_count does not match the training config")
+    if manifest.get("input_vocab_size") != 257 or manifest.get("output_vocab_size") != 256:
+        raise ValueError("procedural manifest vocabulary must be 257 input / 256 output")
+    primitive_values = manifest.get("primitive_step_values")
+    if primitive_values != list(range(1, 16)):
+        raise ValueError("procedural manifest must declare primitive step values 1..15")
+    splits = manifest.get("splits")
+    if not isinstance(splits, dict):
+        raise ValueError("procedural manifest is missing split metadata")
+    for split in ("train", "validation", "test", "held_out_test"):
+        metadata = splits.get(split)
+        if not isinstance(metadata, dict):
+            raise ValueError(f"procedural manifest is missing {split} metadata")
+        rows = metadata.get("rule_signatures")
+        if not isinstance(rows, list) or not rows:
+            raise ValueError(f"procedural manifest lacks {split} rule signatures")
+        if any(
+            not isinstance(row, dict)
+            or row.get("state_count") != configured_state_count
+            for row in rows
+        ):
+            raise ValueError(f"procedural {split} rules do not match state_count={configured_state_count}")
+        if len({row.get("sha256") for row in rows}) != len(rows):
+            raise ValueError(f"procedural {split} manifest contains duplicate rule signatures")
+        if split in ("train", "held_out_test"):
+            observed_steps = {
+                value for row in rows for value in row.get("step_sizes", [])
+            }
+            if observed_steps != set(primitive_values):
+                raise ValueError(
+                    f"procedural {split} rules do not cover every primitive step value"
+                )
+
+
 def train_procedural(config_path: str | Path, data_dir: str | Path, resume: str | None = None):
     config = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))
     data_root = Path(data_dir)
     manifest_path = data_root / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if manifest.get("version") != "procedural-goal-constraints-v3-rule-generalization":
-        raise ValueError("Run #32 requires the v3 balanced rule-generalization dataset; regenerate the procedural data")
-    if manifest.get("experiment_profile") != "run32_balanced_rule_composition_v1":
-        raise ValueError("procedural dataset does not identify the Run #32 experiment profile")
-    if manifest.get("input_vocab_size") != 257 or manifest.get("output_vocab_size") != 256:
-        raise ValueError("procedural manifest vocabulary must be 257 input / 256 output")
+    _validate_procedural_manifest(manifest, config.get("data", {}))
     model_config = ModelConfig(**config["model"])
     training = config["training"]
     optimizer_config = config["optimizer"]
