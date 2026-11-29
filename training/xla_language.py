@@ -32,6 +32,12 @@ def _clip_gradients_xla_(parameters, *, mode, max_norm, agc_clip_factor, eps, sk
     params = [parameter for parameter in parameters if parameter.grad is not None]
     if mode not in {"global", "adaptive"}:
         raise ValueError("gradient clipping mode must be 'global' or 'adaptive'")
+    if not math.isfinite(float(max_norm)) or max_norm <= 0:
+        raise ValueError("max_norm must be finite and positive")
+    if not math.isfinite(float(agc_clip_factor)) or agc_clip_factor <= 0:
+        raise ValueError("agc_clip_factor must be finite and positive")
+    if not math.isfinite(float(eps)) or eps <= 0:
+        raise ValueError("eps must be finite and positive")
     if not params:
         zero = torch.zeros((), dtype=torch.float32)
         return {
