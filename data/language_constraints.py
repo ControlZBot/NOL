@@ -153,9 +153,9 @@ def allowed_next_bytes(context: bytes, trie):
         allowed = {byte for byte in node if isinstance(byte, int)}
         return (allowed, "word_interior") if allowed else None
     if context and context[-1] in BOUNDARY_BYTES:
-        # Any lowercase English letter may begin a word, including words not
-        # present in the training lexicon. Do not close the vocabulary at starts.
-        return set(range(ord('a'), ord('z') + 1)), "word_start"
+        # A boundary can be followed by letters, digits, punctuation, or
+        # whitespace. Keep the entire printable ASCII set permitted here.
+        return set(range(32, 127)) | {9, 10, 13}, "word_start"
     return None
 
 
