@@ -287,8 +287,8 @@ def test_source_manifest_rejects_unreviewed_or_unknown_rights_status(tmp_path):
     import pytest
     manifest = tmp_path / "sources.csv"
     manifest.write_text(
-        "relative_path,title,source_url,accessed_on,rights_status,review_notes,reviewed_by_role,reviewed_on,jurisdiction_reviewed,rights_evidence\n"
-        "a.txt,Example,https://example.org/a,2026-11-27,unknown,Unknown,Review record intentionally leaves rights status unknown,adult reviewer,2026-11-27,Romania/EU,https://example.org/license\n",
+        "relative_path,title,source_url,accessed_on,rights_status,license_name,review_notes,reviewed_by_role,reviewed_on,jurisdiction_reviewed,rights_evidence\n"
+        "a.txt,Example,https://example.org/a,2026-11-27,unknown,Fixture License,Unknown,Review record intentionally leaves rights status unknown,adult reviewer,2026-11-27,Romania/EU,https://example.org/license\n",
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="unsupported rights_status"):
@@ -300,8 +300,8 @@ def test_source_manifest_requires_valid_review_date(tmp_path):
     import pytest
     manifest = tmp_path / "sources_bad_date.csv"
     manifest.write_text(
-        "relative_path,title,source_url,accessed_on,rights_status,review_notes,reviewed_by_role,reviewed_on,jurisdiction_reviewed,rights_evidence\n"
-        "a.txt,Example,https://example.org/a,2026-11-27,public_domain_reviewed,Public Domain,Review notes are sufficiently detailed for this test,adult reviewer,not-a-date,Romania/EU,https://example.org/license\n",
+        "relative_path,title,source_url,accessed_on,rights_status,license_name,review_notes,reviewed_by_role,reviewed_on,jurisdiction_reviewed,rights_evidence\n"
+        "a.txt,Example,https://example.org/a,2026-11-27,public_domain_reviewed,Fixture Public Domain,Public Domain,Review notes are sufficiently detailed for this test,adult reviewer,not-a-date,Romania/EU,https://example.org/license\n",
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="reviewed_on must be YYYY-MM-DD"):
