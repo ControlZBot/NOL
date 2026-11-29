@@ -38,6 +38,7 @@ on:
         options:
           - configs/procedural_gpu.yaml
           - configs/run34_procedural_agc_gpu.yaml
+          - configs/run35_state32_data_scale_gpu.yaml
           - configs/procedural_experiments/objective_negative_set_mass.yaml
           - configs/procedural_experiments/objective_log_probability_margin.yaml
           - configs/procedural_experiments/objective_unlikelihood.yaml

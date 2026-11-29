@@ -181,3 +181,42 @@ def test_run32_uses_balanced_rule_diversity_and_disjoint_contexts(tmp_path):
         for value in rule["step_sizes"]
     }
     assert train_values == heldout_values == set(range(1, 16))
+
+
+def test_run35_state32_dataset_scale_has_disjoint_contexts_and_expected_coverage(tmp_path):
+    from data.procedural_constraints import SYMBOLS
+
+    summary = write_dataset(
+        tmp_path, seed=1337, per_rule=96, train_per_rule=256, state_count=32
+    )
+    assert len(SYMBOLS) == 32
+    assert summary["version"] == "procedural-goal-constraints-v4-state-space-scaling"
+    assert summary["experiment_profile"] == "run35_state32_rule_composition_v1"
+    assert summary["state_count"] == 32
+    assert summary["splits"]["train"]["samples"] == 24 * 256
+    assert summary["splits"]["validation"]["samples"] == 24 * 96
+    assert summary["splits"]["test"]["samples"] == 24 * 96
+    assert summary["splits"]["held_out_test"]["samples"] == 12 * 96
+    assert summary["splits"]["train"]["distinct_rule_signatures"] == 24
+    assert summary["splits"]["held_out_test"]["distinct_rule_signatures"] == 12
+
+    contexts = {}
+    for split in ("train", "validation", "test", "held_out_test"):
+        records = [
+            json.loads(line)
+            for line in (tmp_path / f"constraints_{split}.jsonl").read_text().splitlines()
+        ]
+        contexts[split] = {record["context"] for record in records}
+        assert len(contexts[split]) == len(records)
+        assert all(record["rules"]["state_count"] == 32 for record in records)
+        assert all(len(record["context"].encode("utf-8")) == 26 for record in records)
+
+    for left, right in (
+        ("train", "validation"),
+        ("train", "test"),
+        ("validation", "test"),
+        ("train", "held_out_test"),
+        ("validation", "held_out_test"),
+        ("test", "held_out_test"),
+    ):
+        assert contexts[left].isdisjoint(contexts[right])

@@ -145,15 +145,15 @@ def _rule_splits() -> dict[str, list[TransitionRules]]:
     partitions. The split holds out pairs, not primitive values or operators.
     Each partition is balanced across odd/odd, even/even, and mixed-parity pairs.
 
-    Every seen pair has at least 112 reachable ordered start/goal contexts.
-    Run #32 allocates 48 train, 32 validation, and 32 in-distribution test
-    contexts per seen pair (112 total).
+    With 16 states, every seen pair has at least 112 reachable ordered
+    start/goal contexts. With 32 states, even/even pairs have at least 480.
+    Run #32 uses 48/32/32 contexts per seen pair; Run #35 uses 256/96/96.
     """
     seen_pairs = [
         # Odd / odd: 8 pairs.
         (1, 3), (3, 5), (5, 7), (7, 9),
         (9, 11), (11, 13), (1, 15), (5, 15),
-        # Even / even: 8 pairs. Each has gcd(16, a, b) == 2.
+        # Even / even: 8 pairs. Each has gcd(state_count, a, b) == 2.
         (2, 4), (4, 6), (6, 8), (8, 10),
         (10, 12), (12, 14), (2, 14), (4, 10),
         # Mixed parity: 8 pairs.
