@@ -22,12 +22,42 @@ class EnglishNegativeDataset(Dataset):
             raise ValueError("unsupported English dataset format")
         if manifest.get("source_provenance_reviewed") is not True:
             raise ValueError("English dataset has not passed source-provenance review")
+
+        source_rows = manifest.get("source_documents", [])
+        if len(source_rows) < int(manifest.get("min_source_documents", 30)):
+            raise ValueError("English corpus has too few reviewed source documents")
+        allowed_statuses = {"public_domain_reviewed", "open_license_reviewed", "permission_granted"}
+        for row in source_rows:
+            if row.get("rights_status") not in allowed_statuses:
+                raise ValueError("English corpus contains an unreviewed source")
+            reviewer = str(row.get("reviewed_by_role", "")).lower()
+            if not any(marker in reviewer for marker in (
+                "adult", "parent", "guardian", "lawyer", "attorney",
+                "librarian", "rights reviewer",
+            )):
+                raise ValueError("English corpus source lacks adult/qualified reviewer provenance")
+            jurisdiction = str(row.get("jurisdiction_reviewed", "")).lower()
+            if not any(marker in jurisdiction for marker in ("romania", "eu", "european union")):
+                raise ValueError("English corpus source lacks Romania/EU rights review")
+
+        source_paths = {row["path"] for row in source_rows}
+        split_map = manifest.get("document_level_splits", {})
+        split_sets = {name: set(paths) for name, paths in split_map.items()}
+        if set(split_sets) != {"train", "validation", "test"}:
+            raise ValueError("English corpus must have train/validation/test document splits")
+        if split_sets["train"] & split_sets["validation"] or split_sets["train"] & split_sets["test"] or split_sets["validation"] & split_sets["test"]:
+            raise ValueError("English corpus has document-level split leakage")
+        if set().union(*split_sets.values()) != source_paths:
+            raise ValueError("English corpus document split coverage mismatch")
+        if split not in split_sets:
+            raise ValueError(f"unknown English split: {split}")
+
         summary = manifest["splits"][split]
         count = int(summary["samples"])
         self.tokens = np.load(root / summary["tokens_file"], mmap_mode="r")[:count]
         self.ids = np.load(root / summary["negative_ids_file"], mmap_mode="r")[:count]
         self.mask = np.load(root / summary["negative_mask_file"], mmap_mode="r")[:count]
-        if self.tokens.shape != (count, 1024):
+        if self.tokens.shape != (count, int(manifest["sequence_bytes"])):
             raise ValueError(f"English token shape mismatch in {split}")
         if self.ids.ndim != 3 or self.ids.shape[:2] != (count, 1):
             raise ValueError(f"English sparse-negative shape mismatch in {split}")
@@ -42,9 +72,33 @@ class EnglishNegativeDataset(Dataset):
         selected = self.ids[self.mask]
         if selected.size and (selected.min() < 0 or selected.max() > 255):
             raise ValueError(f"English negative byte outside output vocabulary in {split}")
+
         metadata_path = root / summary["metadata_file"]
+        source_by_path = {row["path"]: row["sha256"] for row in source_rows}
+        allowed_sources = split_sets[split]
+        metadata_count = 0
         with metadata_path.open("r", encoding="utf-8") as handle:
-            metadata_count = sum(1 for line in handle if line.strip())
+            for index, line in enumerate(handle):
+                if not line.strip():
+                    continue
+                record = json.loads(line)
+                metadata_count += 1
+                if record.get("split") != split or record.get("row") != index:
+                    raise ValueError(f"English metadata row identity mismatch in {split}")
+                source_path = record.get("source_path")
+                if source_path not in allowed_sources:
+                    raise ValueError(f"English sample uses a document outside {split}")
+                if record.get("source_sha256") != source_by_path.get(source_path):
+                    raise ValueError(f"English sample source hash mismatch in {split}")
+                if "target_byte" in record or "observed_byte" in record:
+                    raise ValueError("English metadata must not contain positive next-byte targets")
+                if int(record.get("negative_byte_count", -1)) != int(self.mask[index].sum()):
+                    raise ValueError(f"English negative-label count mismatch in {split} row {index}")
+                if int(record.get("allowed_byte_count", -1)) + int(self.mask[index].sum()) != 256:
+                    raise ValueError(f"English allowed/forbidden byte partition mismatch in {split} row {index}")
+                active_ids = self.ids[index][self.mask[index]]
+                if len(np.unique(active_ids)) != len(active_ids):
+                    raise ValueError(f"duplicate forbidden byte IDs in {split} row {index}")
         if metadata_count != count:
             raise ValueError(f"English metadata row count mismatch in {split}")
         self.split = split
@@ -58,7 +112,6 @@ class EnglishNegativeDataset(Dataset):
             torch.from_numpy(np.array(self.ids[index], dtype=np.int64)),
             torch.from_numpy(np.array(self.mask[index], dtype=np.bool_)),
         )
-
 
 class PaddedProceduralDataset(Dataset):
     """Adapt short rule contexts to the shared 1024-byte NOL language profile."""
