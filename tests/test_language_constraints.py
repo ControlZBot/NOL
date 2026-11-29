@@ -1,0 +1,81 @@
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from data.language_constraints import (
+    BOS, SEQUENCE_BYTES, build_dataset, build_trie, allowed_next_bytes,
+    normalize_english,
+)
+
+
+def test_normalization_is_ascii_lowercase_and_preserves_basic_punctuation():
+    result = normalize_english("“Hello”—world…".encode("utf-8"))
+    assert result == b'"hello"-world...'
+
+
+def test_trie_allowed_sets_are_contextual():
+    docs = [{"bytes": b"cat car dog", "path": "a", "sha256": "a"}]
+    trie, _ = build_trie(docs)
+    allowed, kind = allowed_next_bytes(b"the ca", trie)
+    assert kind == "word_interior"
+    assert allowed == {ord("t"), ord("r")}
+    allowed_end, kind_end = allowed_next_bytes(b"the cat", trie)
+    assert kind_end == "word_end_or_extension"
+    assert ord(" ") in allowed_end
+    assert ord("x") not in allowed_end
+
+
+def _write_fixture(root: Path):
+    raw_dir = root / "raw"
+    raw_dir.mkdir()
+    text = ("the cat can run. the dog can run. " * 300).encode()
+    for name in ("a.txt", "b.txt", "c.txt"):
+        (raw_dir / name).write_bytes(text + name.encode())
+    manifest = root / "sources.csv"
+    manifest.write_text(
+        "relative_path,title,source_url,accessed_on,rights_status,review_notes,reviewed_by_role,reviewed_on,jurisdiction_reviewed,rights_evidence\n"
+        + "".join(
+            f"{name},{name},https://example.org/{name},2026-11-29,public_domain_reviewed,fixture,adult reviewer,2026-11-29,fixture jurisdiction,fixture only\n"
+            for name in ("a.txt", "b.txt", "c.txt")
+        ),
+        encoding="utf-8",
+    )
+    return raw_dir, manifest
+
+
+def test_builder_writes_auditable_negative_only_arrays(tmp_path):
+    raw_dir, source_manifest = _write_fixture(tmp_path)
+    out = tmp_path / "out"
+    manifest = build_dataset(
+        raw_dir, source_manifest, out, stride=64,
+        max_samples_per_split=100, min_document_bytes=100,
+    )
+    assert manifest["format"] == "nol_english_negative_v1"
+    assert manifest["objective_contract"]["optimizer_receives_positive_targets"] is False
+    assert set(manifest["document_level_splits"]) == {"train", "validation", "test"}
+    for split in ("train", "validation", "test"):
+        summary = manifest["splits"][split]
+        tokens = np.load(out / summary["tokens_file"], mmap_mode="r")
+        ids = np.load(out / summary["negative_ids_file"], mmap_mode="r")
+        mask = np.load(out / summary["negative_mask_file"], mmap_mode="r")
+        assert tokens.shape[1] == SEQUENCE_BYTES
+        assert np.all(tokens[:summary["samples"], 0] == BOS)
+        assert ids.shape == mask.shape
+        rows = [json.loads(line) for line in (out / summary["metadata_file"]).read_text().splitlines()]
+        assert len(rows) == summary["samples"]
+        assert all("target_byte" not in row for row in rows)
+
+
+def test_manifest_rejects_unreviewed_sources(tmp_path):
+    raw_dir, source_manifest = _write_fixture(tmp_path)
+    source_manifest.write_text(
+        source_manifest.read_text().replace("public_domain_reviewed", "not_reviewed"),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError):
+        build_dataset(
+            raw_dir, source_manifest, tmp_path / "out",
+            stride=64, min_document_bytes=100,
+        )
