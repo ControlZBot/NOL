@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 
@@ -43,9 +44,9 @@ def _write_fixture(root: Path):
         (raw_dir / name).write_bytes(text + name.encode())
     manifest = root / "sources.csv"
     manifest.write_text(
-        "relative_path,title,source_url,accessed_on,rights_status,review_notes,reviewed_by_role,reviewed_on,jurisdiction_reviewed,rights_evidence\n"
+        "relative_path,title,source_url,accessed_on,rights_status,review_notes,reviewed_by_role,reviewed_on,jurisdiction_reviewed,rights_evidence,article_count,article_title_hashes\n"
         + "".join(
-            f"{name},{name},https://example.org/{name},2026-11-29,public_domain_reviewed,fixture,adult reviewer,2026-11-29,Romania/EU,fixture only\n"
+            f"{name},{name},https://example.org/{name},2026-11-29,public_domain_reviewed,fixture,adult reviewer,2026-11-29,Romania/EU,fixture only,1,[{json.dumps(hashlib.sha256(name.encode()).hexdigest())}]\n"
             for name in ("a.txt", "b.txt", "c.txt")
         ),
         encoding="utf-8",
@@ -63,6 +64,8 @@ def test_builder_writes_auditable_negative_only_arrays(tmp_path):
     assert manifest["format"] == "nol_english_negative_v1"
     assert manifest["objective_contract"]["optimizer_receives_positive_targets"] is False
     assert manifest["article_level_split_audit"]["article_hashes_disjoint"] is True
+    assert manifest["article_level_split_audit"]["article_identity_hashes_present"] is True
+    assert sum(manifest["article_level_split_audit"]["article_counts_by_split"].values()) == 3
     assert set(manifest["document_level_splits"]) == {"train", "validation", "test"}
     training_documents = [
         {"bytes": strip_gutenberg_boilerplate((raw_dir / name).read_bytes()), "path": name, "sha256": name}
@@ -106,6 +109,22 @@ def test_manifest_rejects_unreviewed_sources(tmp_path):
         encoding="utf-8",
     )
     with pytest.raises(ValueError):
+        build_dataset(
+            raw_dir, source_manifest, tmp_path / "out",
+            stride=64, min_document_bytes=100, min_source_documents=3,
+        )
+
+
+
+def test_builder_rejects_article_identity_leakage_across_shards(tmp_path):
+    raw_dir, source_manifest = _write_fixture(tmp_path)
+    rows = source_manifest.read_text(encoding="utf-8").splitlines()
+    # Make the second shard claim the same source article as the first.
+    first_hash = rows[1].split("[")[1].split("]")[0]
+    parts = rows[2].rsplit(",", 1)
+    rows[2] = parts[0] + ",[" + first_hash + "]"
+    source_manifest.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="article-level leakage"):
         build_dataset(
             raw_dir, source_manifest, tmp_path / "out",
             stride=64, min_document_bytes=100, min_source_documents=3,
