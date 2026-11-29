@@ -41,3 +41,20 @@ def test_xla_trainer_requires_eight_devices_and_uses_gradient_reduction():
     assert "checkpoint_latest.pt" in source
     assert "checkpoint_final.pt" in source
     assert "checkpoint_best_validation.pt" in source
+
+
+
+def test_kaggle_tpu_notebook_code_cells_compile():
+    import json
+
+    notebook = json.loads(
+        (ROOT / "notebooks" / "kaggle_tpu_v5e8.ipynb").read_text(encoding="utf-8")
+    )
+    assert notebook["nbformat"] == 4
+    for index, cell in enumerate(notebook["cells"]):
+        if cell.get("cell_type") == "code":
+            compile(
+                "".join(cell.get("source", [])),
+                f"kaggle_tpu_v5e8.ipynb:cell-{index}",
+                "exec",
+            )
