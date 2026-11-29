@@ -27,6 +27,68 @@ from training.language import (
 from training.procedural import _build_procedural_optimizer, _scheduled_learning_rate
 
 
+def _clip_gradients_xla_(parameters, *, mode, max_norm, agc_clip_factor, eps, skip_1d):
+    """XLA-resident clipping; return scalar tensors and avoid host syncs."""
+    params = [parameter for parameter in parameters if parameter.grad is not None]
+    if mode not in {"global", "adaptive"}:
+        raise ValueError("gradient clipping mode must be 'global' or 'adaptive'")
+    if not params:
+        zero = torch.zeros((), dtype=torch.float32)
+        return {
+            "pre_clip_global_norm": zero, "post_clip_global_norm": zero,
+            "clipped_parameter_count": zero, "eligible_parameter_count": zero,
+            "mean_clip_scale": torch.ones_like(zero), "min_clip_scale": torch.ones_like(zero),
+        }
+
+    grad_norms = [torch.linalg.vector_norm(parameter.grad.detach().float()) for parameter in params]
+    pre_norm = torch.linalg.vector_norm(torch.stack(grad_norms))
+    if mode == "global":
+        scale = torch.clamp(
+            torch.as_tensor(float(max_norm), device=pre_norm.device) /
+            pre_norm.clamp_min(1.0e-12), max=1.0,
+        )
+        for parameter in params:
+            parameter.grad.mul_(scale.to(dtype=parameter.grad.dtype))
+        clipped_count = (pre_norm > float(max_norm)).to(torch.float32)
+        eligible_count = torch.as_tensor(float(len(params)), device=pre_norm.device)
+        mean_scale = scale
+        min_scale = scale
+    else:
+        eligible = [parameter for parameter in params if not (skip_1d and parameter.ndim <= 1)]
+        if eligible:
+            parameter_norms = torch.stack([
+                torch.linalg.vector_norm(parameter.detach().float()) for parameter in eligible
+            ])
+            eligible_grad_norms = torch.stack([
+                torch.linalg.vector_norm(parameter.grad.detach().float()) for parameter in eligible
+            ])
+            limits = parameter_norms.clamp_min(float(eps)) * float(agc_clip_factor)
+            scales = torch.clamp(limits / eligible_grad_norms.clamp_min(1.0e-12), max=1.0)
+            for parameter, scale in zip(eligible, scales):
+                parameter.grad.mul_(scale.to(dtype=parameter.grad.dtype))
+            clipped_count = (scales < 1.0).sum().to(torch.float32)
+            eligible_count = torch.as_tensor(float(len(eligible)), device=pre_norm.device)
+            mean_scale = scales.mean()
+            min_scale = scales.min()
+        else:
+            clipped_count = torch.zeros((), device=pre_norm.device)
+            eligible_count = torch.zeros((), device=pre_norm.device)
+            mean_scale = torch.ones((), device=pre_norm.device)
+            min_scale = torch.ones((), device=pre_norm.device)
+
+    post_norm = torch.linalg.vector_norm(torch.stack([
+        torch.linalg.vector_norm(parameter.grad.detach().float()) for parameter in params
+    ]))
+    return {
+        "pre_clip_global_norm": pre_norm,
+        "post_clip_global_norm": post_norm,
+        "clipped_parameter_count": clipped_count,
+        "eligible_parameter_count": eligible_count,
+        "mean_clip_scale": mean_scale,
+        "min_clip_scale": min_scale,
+    }
+
+
 def _cpu_tree(value):
     if torch.is_tensor(value):
         return value.detach().cpu()
@@ -342,14 +404,35 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
             # Clipping each replica independently and then averaging would
             # produce a different, data-order-dependent effective update.
             xm.reduce_gradients(optimizer)
-            clipping = clip_gradients_(
+            clipping = _clip_gradients_xla_(
                 model.parameters(), mode=clip_mode, max_norm=grad_clip,
                 agc_clip_factor=grad_clip, eps=clip_eps, skip_1d=skip_1d,
             )
-            if not math.isfinite(clipping["pre_clip_global_norm"]) or clipping["pre_clip_global_norm"] <= 0:
+            gradient_norm_valid = (
+                torch.isfinite(clipping["pre_clip_global_norm"])
+                & (clipping["pre_clip_global_norm"] > 0)
+            )
+            if not bool(gradient_norm_valid.detach().cpu()):
                 raise FloatingPointError(f"invalid global gradient norm at step {step}")
             optimizer.step()
             xm.mark_step()
+
+            # Transfer all scalar diagnostics together after the optimizer step.
+            metric_tensor = torch.stack([
+                torch.stack(losses).mean(),
+                torch.stack(negative_masses).mean(),
+                clipping["pre_clip_global_norm"],
+                clipping["post_clip_global_norm"],
+                clipping["clipped_parameter_count"],
+                clipping["eligible_parameter_count"],
+                clipping["mean_clip_scale"],
+                clipping["min_clip_scale"],
+            ]).detach().float().cpu()
+            (
+                train_loss_value, train_forbidden_value, grad_pre_value,
+                grad_post_value, clipped_count_value, eligible_count_value,
+                mean_clip_value, min_clip_value,
+            ) = [float(value) for value in metric_tensor.tolist()]
             step_seconds = max(time.monotonic() - step_started, 1e-9)
             elapsed_seconds = max(elapsed_total(), 1e-9)
             global_batch_size = batch_size * accumulation * world_size
@@ -364,13 +447,14 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
                 "steps_per_second": steps_per_second,
                 "examples_per_second": examples_per_second,
                 "context_bytes_per_second": examples_per_second * model_config.max_seq_len,
-                "train_loss": float(torch.stack(losses).mean().cpu()),
-                "train_forbidden_mass": float(torch.stack(negative_masses).mean().cpu()),
-                "gradient_norm_pre_clip": clipping["pre_clip_global_norm"],
-                "gradient_norm_post_clip": clipping["post_clip_global_norm"],
-                "gradient_clipped_parameter_count": clipping["clipped_parameter_count"],
-                "gradient_mean_clip_scale": clipping["mean_clip_scale"],
-                "gradient_min_clip_scale": clipping["min_clip_scale"],
+                "train_loss": train_loss_value,
+                "train_forbidden_mass": train_forbidden_value,
+                "gradient_norm_pre_clip": grad_pre_value,
+                "gradient_norm_post_clip": grad_post_value,
+                "gradient_clipped_parameter_count": int(clipped_count_value),
+                "gradient_eligible_parameter_count": int(eligible_count_value),
+                "gradient_mean_clip_scale": mean_clip_value,
+                "gradient_min_clip_scale": min_clip_value,
                 "world_size": world_size, "precision": precision,
                 "english_per_logic": mixture_ratio,
             }
