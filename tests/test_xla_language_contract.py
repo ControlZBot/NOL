@@ -33,6 +33,7 @@ def test_language_tpu_profile_uses_1024_byte_context_and_eight_core_budget():
     assert config["model"]["output_vocab_size"] == 256
     assert config["data"]["format"] == "english_lexicon_plus_procedural_logic"
     assert config["data"]["target_raw_corpus_bytes"] == 1_073_741_824
+    assert config["data"]["minimum_raw_corpus_bytes"] == config["data"]["target_raw_corpus_bytes"]
     assert config["data"]["min_source_documents"] >= 30
     assert config["data"]["english_per_logic"] == 19
     assert config["training"]["max_steps"] == 1_000_000
@@ -94,6 +95,8 @@ def test_language_training_mode_is_explicitly_gated_and_detached():
     assert "logic_prepared_file_sha256" in trainer
     assert "preflight[.]json" in source
     assert "prepare_wikitext103_corpus.ipynb" in source
+    assert "Corpus is below the required 1 GiB target" in source
+    assert "proceeding at the configured minimum" not in source
     prep = json.loads((ROOT / "notebooks/prepare_wikitext103_corpus.ipynb").read_text(encoding="utf-8"))
     prep_source = "".join(prep["cells"][1]["source"])
     assert "article_title_hashes" in prep_source
