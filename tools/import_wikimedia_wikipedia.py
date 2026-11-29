@@ -43,7 +43,7 @@ def clean_wikipedia_text(raw_text: str) -> str:
     body = parsed.strip_code(normalize=True, collapse=False)
     body = body.replace("\r\n", "\n").replace("\r", "\n")
     lines = [re.sub(r"[ \t]+", " ", line).strip() for line in body.splitlines()]
-    body = "\n".join(line for line in lines if line)
+    body = "\n".join(lines)
     body = re.sub(r"\n{3,}", "\n\n", body).strip()
     return body
 
