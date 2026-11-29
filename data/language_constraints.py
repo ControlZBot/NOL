@@ -163,6 +163,14 @@ def allowed_next_bytes(context: bytes, trie):
     return None
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _candidate_positions(document: bytes, stride: int):
     for position in range(CONTEXT_BYTES, len(document), stride):
         yield position
@@ -194,30 +202,38 @@ def _write_split(output_dir: Path, split_name: str, documents, trie, *,
     order = list(documents)
     rng.shuffle(order)
     row, skipped, single_allowed = 0, 0, 0
+    positions_considered = 0
+    skip_reasons = {"no_context_rule": 0, "observed_not_allowed": 0, "invalid_negative_set": 0}
     allowed_size_histogram = {}
+    constraint_type_counts = {}
     with metadata_path.open("w", encoding="utf-8") as handle:
         for document in order:
             raw = document["bytes"]
             for position in _candidate_positions(raw, stride):
                 if row >= capacity:
                     break
+                positions_considered += 1
                 context = raw[position - CONTEXT_BYTES:position]
                 observed_byte = raw[position]
                 result = allowed_next_bytes(context, trie)
                 if result is None:
                     skipped += 1
+                    skip_reasons["no_context_rule"] += 1
                     continue
                 allowed, constraint_type = result
                 if observed_byte not in allowed:
                     skipped += 1
+                    skip_reasons["observed_not_allowed"] += 1
                     continue
                 allowed_size = len(allowed)
                 allowed_size_histogram[str(allowed_size)] = allowed_size_histogram.get(str(allowed_size), 0) + 1
                 if allowed_size == 1:
                     single_allowed += 1
+                constraint_type_counts[constraint_type] = constraint_type_counts.get(constraint_type, 0) + 1
                 forbidden = [value for value in range(256) if value not in allowed]
                 if not forbidden or len(forbidden) > NEGATIVE_WIDTH:
                     skipped += 1
+                    skip_reasons["invalid_negative_set"] += 1
                     continue
                 tokens[row, 0] = BOS
                 tokens[row, 1:] = np.frombuffer(context, dtype=np.uint8).astype(np.uint16)
@@ -246,7 +262,10 @@ def _write_split(output_dir: Path, split_name: str, documents, trie, *,
     if row < 1:
         raise ValueError(f"split {split_name} produced no valid trie constraints")
     return {
-        "samples": row, "capacity": capacity, "skipped_candidates": skipped,
+        "samples": row, "capacity": capacity, "positions_considered": positions_considered,
+        "skipped_candidates": skipped, "skip_reasons": skip_reasons,
+        "eligible_fraction": row / max(1, positions_considered),
+        "constraint_type_counts": constraint_type_counts,
         "single_allowed_samples": single_allowed,
         "ambiguous_allowed_samples": row - single_allowed,
         "allowed_byte_count_histogram": allowed_size_histogram,
@@ -273,14 +292,26 @@ def build_dataset(input_dir, source_manifest, output_dir, *, stride=1024,
             output_dir, name, splits[name], trie, stride=stride,
             max_samples=max_samples_per_split, seed=seed + index,
         )
+    prepared_files = sorted(
+        path for path in output_dir.iterdir()
+        if path.is_file() and path.name != "manifest.json"
+    )
+    prepared_hashes = {path.name: _sha256_file(path) for path in prepared_files}
     manifest = {
         "format": "nol_english_negative_v1",
+        "prepared_file_sha256": prepared_hashes,
         "input_vocab_size": 257, "output_vocab_size": 256,
         "sequence_bytes": SEQUENCE_BYTES, "context_bytes": CONTEXT_BYTES,
         "stride_bytes": stride, "seed": seed,
         "min_word_frequency": min_word_frequency,
         "min_source_documents": min_source_documents,
         "lexicon_words": len(word_counts),
+        "lexicon_frequency_summary": {
+            "total_word_occurrences": int(sum(word_counts.values())),
+            "singleton_words": int(sum(count == 1 for count in word_counts.values())),
+            "median_word_frequency": float(np.median(list(word_counts.values()))),
+            "max_word_frequency": int(max(word_counts.values())),
+        },
         "document_level_splits": {
             name: [doc["path"] for doc in rows] for name, rows in splits.items()
         },
