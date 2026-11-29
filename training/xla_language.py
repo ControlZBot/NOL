@@ -103,9 +103,9 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
 
     mixture_ratio = int(config.get("data", {}).get("english_per_logic", 19))
     train_data = EnglishLogicMixture(english_train, logic_train, mixture_ratio)
-    validation_data = EnglishLogicMixture(english_validation, logic_validation, mixture_ratio)
-
     batch_size = int(training.get("batch_size", 1))
+    eval_batch_size = int(training.get("eval_batch_size", 16))
+    eval_sample_limit = int(training.get("eval_sample_limit", 4096))
     accumulation = int(training.get("grad_accum", 1))
     max_steps = int(training.get("max_steps", 100000))
     save_every = int(training.get("save_every", 250))
@@ -203,13 +203,19 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
     stop_reason = "max_steps_reached"
     log = metrics_path.open("a", encoding="utf-8") if rank == 0 else None
 
-    def evaluate_all():
-        en = evaluate_language_dataset(
-            model, english_validation, batch_size, device, objective
-        )
-        lg = evaluate_language_dataset(
-            model, logic_validation, batch_size, device, objective
-        )
+    def evaluate_all(full=False):
+        if full:
+            en_data = english_validation
+            lg_data = logic_validation
+        else:
+            en_count = min(len(english_validation), eval_sample_limit)
+            lg_count = min(len(logic_validation), eval_sample_limit)
+            en_indices = np.linspace(0, len(english_validation) - 1, en_count, dtype=np.int64).tolist()
+            lg_indices = np.linspace(0, len(logic_validation) - 1, lg_count, dtype=np.int64).tolist()
+            en_data = torch.utils.data.Subset(english_validation, en_indices)
+            lg_data = torch.utils.data.Subset(logic_validation, lg_indices)
+        en = evaluate_language_dataset(model, en_data, eval_batch_size, device, objective)
+        lg = evaluate_language_dataset(model, lg_data, eval_batch_size, device, objective)
         score = 0.95 * en["mean_forbidden_mass"] + 0.05 * lg["mean_forbidden_mass"]
         return en, lg, score
 
@@ -334,11 +340,11 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
         final_metrics = None
         if rank == 0:
             final_metrics = {
-                "english_validation": evaluate_language_dataset(model, english_validation, batch_size, device, objective),
-                "english_test": evaluate_language_dataset(model, english_test, batch_size, device, objective),
-                "logic_validation": evaluate_language_dataset(model, logic_validation, batch_size, device, objective),
-                "logic_test": evaluate_language_dataset(model, logic_test, batch_size, device, objective),
-                "logic_held_out_rules": evaluate_language_dataset(model, logic_held_out, batch_size, device, objective),
+                "english_validation": evaluate_language_dataset(model, english_validation, eval_batch_size, device, objective),
+                "english_test": evaluate_language_dataset(model, english_test, eval_batch_size, device, objective),
+                "logic_validation": evaluate_language_dataset(model, logic_validation, eval_batch_size, device, objective),
+                "logic_test": evaluate_language_dataset(model, logic_test, eval_batch_size, device, objective),
+                "logic_held_out_rules": evaluate_language_dataset(model, logic_held_out, eval_batch_size, device, objective),
             }
             report = {
                 "status": "completed", "stop_reason": stop_reason,
