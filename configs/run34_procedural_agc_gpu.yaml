@@ -44,3 +44,9 @@ training:
   amp: false  # FP32 diagnostic after observed FP16 gradient overflow
   require_cuda: true
   output_dir: runs/nol_run34_run31_recipe_run32_data_agc_2026_11_28
+
+data:
+  format: procedural_sparse
+  state_count: 16
+  per_rule: 32
+  train_per_rule: 48
