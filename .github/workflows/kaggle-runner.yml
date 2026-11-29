@@ -15,6 +15,7 @@ on:
           - procedural
           - contextual
           - train
+          - tpu_train
           - collect
       research_dataset_id:
         description: "Optional Kaggle dataset ID containing the reviewed NOL corpus (owner/slug)"
@@ -29,7 +30,7 @@ on:
         description: "Branch to check out for the experiment source (manual runs default to the diagnostics branch)"
         type: string
         required: false
-        default: research/negative-objective-diagnostics
+        default: research/tpu-v5e8-training
       procedural_config:
         description: "Config for a bounded procedural diagnostic; only used when mode=procedural"
         type: choice
@@ -67,8 +68,10 @@ on:
       - research/unified-nol-ecosystem-v0.16
       - research/current-source-audit
       - research/procedural-full-vocabulary-constraints
+      - research/tpu-v5e8-training
     paths:
       - "notebooks/kaggle_train.ipynb"
+      - "notebooks/kaggle_tpu_v5e8.ipynb"
       - "configs/**"
       - "data/**"
       - "training/**"
@@ -249,6 +252,10 @@ jobs:
               # The GitHub job submits and exits; collection is a separate dispatch.
               KAGGLE_TIMEOUT=43200
               ;;
+            tpu_train)
+              # Conservative 8h30m Kaggle session budget; reserve time for checkpoint/export.
+              KAGGLE_TIMEOUT=30600
+              ;;
             collect)
               echo "SELECTED_MODE=collect" >> "$GITHUB_ENV"
               echo "KAGGLE_TIMEOUT=0" >> "$GITHUB_ENV"
@@ -264,10 +271,17 @@ jobs:
           export SELECTED_MODE="$MODE"
           export KAGGLE_TIMEOUT="$KAGGLE_TIMEOUT"
           mkdir -p kaggle-kernel
-          cp notebooks/kaggle_train.ipynb kaggle-kernel/kaggle_train.ipynb
+          if [[ "$MODE" == "tpu_train" ]]; then
+            cp notebooks/kaggle_tpu_v5e8.ipynb kaggle-kernel/kaggle_tpu_v5e8.ipynb
+            NOTEBOOK_FILE="kaggle_tpu_v5e8.ipynb"
+          else
+            cp notebooks/kaggle_train.ipynb kaggle-kernel/kaggle_train.ipynb
+            NOTEBOOK_FILE="kaggle_train.ipynb"
+          fi
+          export NOTEBOOK_FILE
           python - <<'PY'
           import json, os
-          path = "kaggle-kernel/kaggle_train.ipynb"
+          path = "kaggle-kernel/" + os.environ["NOTEBOOK_FILE"]
           with open(path, encoding="utf-8") as f:
               notebook = json.load(f)
           mode = os.environ["SELECTED_MODE"]
@@ -306,13 +320,13 @@ jobs:
                   joined = joined.replace("RUN_MODE = 'profile'", f"RUN_MODE = '{notebook_mode}'", 1)
                   found_mode = True
               cell["source"] = joined.splitlines(keepends=True)
-          if not found_mode:
+          if mode != "tpu_train" and not found_mode:
               raise RuntimeError("Could not locate RUN_MODE selector in Kaggle notebook.")
           if not found_source_sha:
               raise RuntimeError("Could not locate expected source SHA placeholder in Kaggle notebook.")
-          if not found_procedural_config:
+          if mode != "tpu_train" and not found_procedural_config:
               raise RuntimeError("Could not locate procedural config placeholder in Kaggle notebook.")
-          if not found_contextual_config:
+          if mode != "tpu_train" and not found_contextual_config:
               raise RuntimeError("Could not locate contextual config placeholder in Kaggle notebook.")
           with open(path, "w", encoding="utf-8") as f:
               json.dump(notebook, f, indent=1)
@@ -326,11 +340,14 @@ jobs:
           metadata = {
               "id": f"{username}/nol-100-runner",
               "title": "NOL-100 Runner",
-              "code_file": "kaggle_train.ipynb",
+              "code_file": os.environ["NOTEBOOK_FILE"],
               "language": "python",
               "kernel_type": "notebook",
               "is_private": "true",
-              "enable_gpu": "true",
+              "enable_gpu": "false" if mode == "tpu_train" else "true",
+              "enable_tpu": "true" if mode == "tpu_train" else "false",
+              "machine_shape": "TpuV5E8" if mode == "tpu_train" else "NvidiaTeslaT4",
+              "docker_image_pinning_type": "latest",
               "enable_internet": "true",
               "dataset_sources": datasets,
               "competition_sources": [],
@@ -351,10 +368,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          kaggle kernels push -p kaggle-kernel --timeout "$KAGGLE_TIMEOUT"
+          if [[ "$SELECTED_MODE" == "tpu_train" ]]; then
+            kaggle kernels push -p kaggle-kernel --timeout "$KAGGLE_TIMEOUT" --accelerator TpuV5E8
+          else
+            kaggle kernels push -p kaggle-kernel --timeout "$KAGGLE_TIMEOUT"
+          fi
 
       - name: Wait for Kaggle completion
-        if: env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'collect'
+        if: env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'tpu_train' && env.SELECTED_MODE != 'collect'
         shell: bash
         run: |
           set -euo pipefail
@@ -384,12 +405,11 @@ jobs:
           STATUS="$(kaggle kernels status "$KERNEL_ID" 2>&1)"
           echo "Kaggle status before collection: $STATUS"
           if ! echo "$STATUS" | grep -Eiq 'complete'; then
-            echo "The latest Kaggle run is not complete; refusing to collect partial outputs."
-            exit 1
+            echo "The latest Kaggle run is not complete; attempting recovery collection of available outputs."
           fi
 
       - name: Download compact evaluation report only
-        if: always() && env.SELECTED_MODE != 'train'
+        if: always() && env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'tpu_train'
         continue-on-error: true
         shell: bash
         run: |
@@ -404,7 +424,7 @@ jobs:
           downloaded = api.kernels_output(
               kernel_id,
               path="kaggle-output",
-              file_pattern=r"(test_report[.]json|metrics[.]jsonl|data_contract[.]json|best_validation[.]json|representation_probe[.]json|per_rule_curves[.](json|csv))$",
+              file_pattern=r"(checkpoint_latest[.]pt|checkpoint_best_validation[.]pt|test_report[.]json|metrics[.]jsonl|run_metadata[.]json|best_validation[.]json|evaluation_step_[0-9]+[.]json|data_contract[.]json|manifest[.]json|dataset_manifest[.]json|dataset_sha256[.]json|dataset_snapshot[.]zip|behavioral_probe[.]json|config_used[.]yaml|per_rule_curves[.](json|csv))$",
               quiet=False,
           )
           print("Selected Kaggle evaluation output:", downloaded)
