@@ -548,9 +548,9 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
                 "global_batch_size": batch_size * accumulation * world_size,
                 "nominal_example_presentations": step * batch_size * accumulation * world_size,
                 "nominal_context_bytes_processed": step * batch_size * accumulation * world_size * model_config.max_seq_len,
-                "observed_steps_per_second": step / max(time.monotonic() - started, 1e-9),
+                "observed_steps_per_second": step / max(elapsed_total(), 1e-9),
                 "estimated_steps_at_wallclock_budget": (
-                    step / max(time.monotonic() - started, 1e-9)
+                    step / max(elapsed_total(), 1e-9)
                 ) * wallclock_seconds,
                 "approximate_mixture_passes": (step * batch_size * accumulation * world_size) / len(train_data),
                 "data_contract_sha256": contract_hash,
