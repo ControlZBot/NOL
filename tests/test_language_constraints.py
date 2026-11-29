@@ -1,3 +1,4 @@
+import csv
 import hashlib
 import json
 from pathlib import Path
@@ -43,17 +44,37 @@ def _write_fixture(root: Path):
     raw_dir = root / "raw"
     raw_dir.mkdir()
     text = ("the cat can run. the dog can run. " * 300).encode()
-    for name in ("a.txt", "b.txt", "c.txt"):
+    names = ("a.txt", "b.txt", "c.txt")
+    for name in names:
         (raw_dir / name).write_bytes(text + name.encode())
     manifest = root / "sources.csv"
-    manifest.write_text(
-        "relative_path,title,source_url,accessed_on,rights_status,license_name,review_notes,reviewed_by_role,reviewed_on,jurisdiction_reviewed,rights_evidence,article_count,article_title_hashes\n"
-        + "".join(
-            f"{name},{name},https://example.org/{name},2026-11-29,public_domain_reviewed,Fixture Public Domain,fixture review completed for test source,adult reviewer,2026-11-29,Romania/EU,https://example.org/license,1,[{json.dumps(name)}],[{json.dumps('https://en.wikipedia.org/wiki/' + name)}],[{json.dumps(hashlib.sha256(name.encode()).hexdigest())}]\n"
-            for name in ("a.txt", "b.txt", "c.txt")
-        ),
-        encoding="utf-8",
-    )
+    fields = [
+        "relative_path", "title", "source_url", "accessed_on", "rights_status",
+        "license_name", "review_notes", "reviewed_by_role", "reviewed_on",
+        "jurisdiction_reviewed", "rights_evidence", "article_count",
+        "article_titles", "article_urls", "article_title_hashes",
+    ]
+    with manifest.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        for name in names:
+            writer.writerow({
+                "relative_path": name,
+                "title": name,
+                "source_url": f"https://example.org/{name}",
+                "accessed_on": "2026-11-29",
+                "rights_status": "public_domain_reviewed",
+                "license_name": "Fixture Public Domain",
+                "review_notes": "fixture review completed for test source",
+                "reviewed_by_role": "adult reviewer",
+                "reviewed_on": "2026-11-29",
+                "jurisdiction_reviewed": "Romania/EU",
+                "rights_evidence": "https://example.org/license",
+                "article_count": "1",
+                "article_titles": json.dumps([name]),
+                "article_urls": json.dumps([f"https://en.wikipedia.org/wiki/{name}"]),
+                "article_title_hashes": json.dumps([hashlib.sha256(name.encode()).hexdigest()]),
+            })
     return raw_dir, manifest
 
 
@@ -121,17 +142,19 @@ def test_manifest_rejects_unreviewed_sources(tmp_path):
 
 def test_builder_rejects_article_identity_leakage_across_shards(tmp_path):
     raw_dir, source_manifest = _write_fixture(tmp_path)
-    rows = source_manifest.read_text(encoding="utf-8").splitlines()
+    with source_manifest.open("r", encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+        fieldnames = rows[0].keys()
     # Make the second shard claim the same source article as the first.
-    first_fields = rows[1].split(",")
-    second_fields = rows[2].split(",")
-    second_fields[12] = first_fields[12]  # same article title
-    second_fields[13] = first_fields[13]  # same original Wikipedia URL
-    second_fields[14] = first_fields[14]  # matching identity hash
-    rows[2] = ",".join(second_fields)
-    source_manifest.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    for field in ("article_titles", "article_urls", "article_title_hashes"):
+        rows[1][field] = rows[0][field]
+    with source_manifest.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
     with pytest.raises(ValueError, match="article-level leakage"):
         build_dataset(
             raw_dir, source_manifest, tmp_path / "out",
             stride=64, min_document_bytes=100, min_source_documents=3,
         )
+
