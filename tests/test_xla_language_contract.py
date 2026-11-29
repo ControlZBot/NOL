@@ -41,6 +41,11 @@ def test_language_tpu_profile_uses_1024_byte_context_and_eight_core_budget():
     assert config["training"]["eval_batch_size"] > config["training"]["batch_size"]
     trainer = (ROOT / "training/xla_language.py").read_text(encoding="utf-8")
     assert "nol-language-tpu-preflight-complete" in trainer
+    spawn_body = trainer[trainer.index("def train_tpu_language"):trainer.index("def main():", trainer.index("def train_tpu_language"))]
+    assert "xr.device_type()" not in spawn_body
+    assert "xmp.spawn(" in spawn_body
+    worker_body = trainer[trainer.index("def _worker"):trainer.index("def train_tpu_language")]
+    assert 'xr.device_type()' in worker_body
     assert '"optimizer_step_called": False' in trainer
     assert trainer.index("xm.reduce_gradients(optimizer)") < trainer.index("clipping = clip_gradients_", trainer.index("while step < max_steps"))
     assert "optimizer.step()" in trainer and "xm.mark_step()" in trainer
