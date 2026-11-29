@@ -400,8 +400,6 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
                         logits, negative_ids, negative_mask, objective
                     )
                     loss = stats.loss / accumulation
-                if not torch.isfinite(loss.detach()).all():
-                    raise FloatingPointError(f"non-finite loss at step {step}")
                 loss.backward()
                 losses.append(stats.loss.detach().float())
                 negative_masses.append(stats.negative_mass.detach().float())
@@ -414,12 +412,16 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
                 model.parameters(), mode=clip_mode, max_norm=grad_clip,
                 agc_clip_factor=grad_clip, eps=clip_eps, skip_1d=skip_1d,
             )
+            loss_values_finite = torch.stack([
+                torch.isfinite(value).all() for value in losses
+            ]).all()
             gradient_norm_valid = (
-                torch.isfinite(clipping["pre_clip_global_norm"])
+                loss_values_finite
+                & torch.isfinite(clipping["pre_clip_global_norm"])
                 & (clipping["pre_clip_global_norm"] > 0)
             )
             if not bool(gradient_norm_valid.detach().cpu()):
-                raise FloatingPointError(f"invalid global gradient norm at step {step}")
+                raise FloatingPointError(f"non-finite loss or invalid global gradient norm at step {step}")
             optimizer.step()
             xm.mark_step()
 
