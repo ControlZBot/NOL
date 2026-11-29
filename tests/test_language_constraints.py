@@ -6,7 +6,7 @@ import pytest
 
 from data.language_constraints import (
     BOS, SEQUENCE_BYTES, build_dataset, build_trie, allowed_next_bytes,
-    normalize_english,
+    normalize_english, strip_gutenberg_boilerplate,
 )
 
 
@@ -63,6 +63,11 @@ def test_builder_writes_auditable_negative_only_arrays(tmp_path):
     assert manifest["format"] == "nol_english_negative_v1"
     assert manifest["objective_contract"]["optimizer_receives_positive_targets"] is False
     assert set(manifest["document_level_splits"]) == {"train", "validation", "test"}
+    training_documents = [
+        {"bytes": strip_gutenberg_boilerplate((raw_dir / name).read_bytes()), "path": name, "sha256": name}
+        for name in manifest["document_level_splits"]["train"]
+    ]
+    training_trie, _ = build_trie(training_documents)
     for split in ("train", "validation", "test"):
         summary = manifest["splits"][split]
         tokens = np.load(out / summary["tokens_file"], mmap_mode="r")
@@ -79,11 +84,9 @@ def test_builder_writes_auditable_negative_only_arrays(tmp_path):
         assert 0.0 < summary["eligible_fraction"] <= 1.0
         assert manifest["prepared_file_sha256"][summary["tokens_file"]]
         first = rows[0]
-        source = (raw_dir / first["source_path"]).read_bytes()
+        source = strip_gutenberg_boilerplate((raw_dir / first["source_path"]).read_bytes())
         position = int(first["source_byte_offset"])
-        allowed, _ = allowed_next_bytes(source[position - 1023:position], build_trie([
-            {"bytes": source, "path": "train", "sha256": "fixture"}
-        ])[0])
+        allowed, _ = allowed_next_bytes(source[position - 1023:position], training_trie)
         assert source[position] in allowed
         active = set(ids[0][mask[0]].tolist())
         assert active == set(range(256)) - allowed
