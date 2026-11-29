@@ -26,10 +26,24 @@ class EnglishNegativeDataset(Dataset):
         source_rows = manifest.get("source_documents", [])
         if len(source_rows) < int(manifest.get("min_source_documents", 30)):
             raise ValueError("English corpus has too few reviewed source documents")
+        article_audit = manifest.get("article_level_split_audit", {})
+        if article_audit.get("article_identity_hashes_present") is not True:
+            raise ValueError("English corpus is missing per-article identity hashes")
+        if article_audit.get("article_hashes_disjoint") is not True:
+            raise ValueError("English corpus has not passed article-level split leakage checks")
+        prepared_hashes = manifest.get("prepared_file_sha256", {})
+        if not isinstance(prepared_hashes, dict) or not prepared_hashes:
+            raise ValueError("English corpus is missing prepared-file integrity hashes")
         allowed_statuses = {"public_domain_reviewed", "open_license_reviewed", "permission_granted"}
         for row in source_rows:
             if row.get("rights_status") not in allowed_statuses:
                 raise ValueError("English corpus contains an unreviewed source")
+            if not str(row.get("license_name", "")).strip():
+                raise ValueError("English corpus source lacks an exact license name")
+            if len(str(row.get("review_notes", "")).strip()) < 20:
+                raise ValueError("English corpus source lacks substantive rights-review notes")
+            if not any(token in str(row.get("rights_evidence", "")).lower() for token in ("http://", "https://")):
+                raise ValueError("English corpus source lacks linked rights evidence")
             reviewer = str(row.get("reviewed_by_role", "")).lower()
             if not any(marker in reviewer for marker in (
                 "adult", "parent", "guardian", "lawyer", "attorney",
@@ -57,6 +71,12 @@ class EnglishNegativeDataset(Dataset):
         self.tokens = np.load(root / summary["tokens_file"], mmap_mode="r")[:count]
         self.ids = np.load(root / summary["negative_ids_file"], mmap_mode="r")[:count]
         self.mask = np.load(root / summary["negative_mask_file"], mmap_mode="r")[:count]
+        required_hash_files = {
+            summary["tokens_file"], summary["negative_ids_file"],
+            summary["negative_mask_file"], summary["metadata_file"],
+        }
+        if not required_hash_files.issubset(prepared_hashes):
+            raise ValueError(f"English integrity manifest is incomplete for {split}")
         if self.tokens.shape != (count, int(manifest["sequence_bytes"])):
             raise ValueError(f"English token shape mismatch in {split}")
         if self.ids.ndim != 3 or self.ids.shape[:2] != (count, 1):
