@@ -2,6 +2,7 @@
 from __future__ import annotations
 import argparse
 import csv
+import hashlib
 import json
 import random
 import re
@@ -66,8 +67,14 @@ def import_wikitext103(output_dir: str | Path, *, shard_count: int = 80,
             for title, text in shard:
                 handle.write(f"= {title} =\n{text}\n\n")
         total_bytes += path.stat().st_size
+        article_title_hashes = [
+            hashlib.sha256(title.casefold().strip().encode("utf-8")).hexdigest()
+            for title, _ in shard
+        ]
         source_rows.append({
             "relative_path": relative,
+            "article_count": len(shard),
+            "article_title_hashes": json.dumps(article_title_hashes, separators=(",", ":")),
             "title": f"WikiText-103 training shard {index:03d} ({len(shard)} articles)",
             "source_url": source_url,
             "accessed_on": accessed,
@@ -80,7 +87,8 @@ def import_wikitext103(output_dir: str | Path, *, shard_count: int = 80,
         })
 
     fields = [
-        "relative_path", "title", "source_url", "accessed_on", "rights_status",
+        "relative_path", "article_count", "article_title_hashes",
+        "title", "source_url", "accessed_on", "rights_status",
         "review_notes", "reviewed_by_role", "reviewed_on",
         "jurisdiction_reviewed", "rights_evidence",
     ]
@@ -105,6 +113,10 @@ def import_wikitext103(output_dir: str | Path, *, shard_count: int = 80,
         "config": "wikitext-103-raw-v1",
         "source_split_used": "train",
         "articles_imported": len(articles),
+        "unique_article_title_hashes": len({
+            hashlib.sha256(title.casefold().strip().encode("utf-8")).hexdigest()
+            for title, _ in articles
+        }),
         "shards_written": shard_count,
         "raw_text_bytes": total_bytes,
         "raw_text_gb_decimal": total_bytes / 1_000_000_000,
