@@ -8,6 +8,7 @@ import random
 import re
 from datetime import date
 from pathlib import Path
+from urllib.parse import quote
 
 ARTICLE_TITLE = re.compile(r"^=\s*([^=].*?)\s*=$")
 DATASET_REVISION = "00aa25585682d4957f9e86edc73f59be7419af99"
@@ -111,11 +112,22 @@ def import_wikitext103(output_dir: str | Path, *, shard_count: int = 80,
         writer.writeheader()
         writer.writerows(source_rows)
 
+    with (output_dir / "article_attribution.csv").open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=("article_title", "article_url", "dataset_revision"))
+        writer.writeheader()
+        for title, _ in articles:
+            writer.writerow({
+                "article_title": title,
+                "article_url": "https://en.wikipedia.org/wiki/" + quote(title.replace(" ", "_"), safe="()_"),
+                "dataset_revision": DATASET_REVISION,
+            })
+
     attribution = (
         "Dataset: WikiText-103 raw v1\n"
         "Dataset page: https://huggingface.co/datasets/Salesforce/wikitext\n"
         "Original work: Pointer Sentinel Mixture Models (Merity, Xiong, Bradbury, Socher, 2016)\n"
         "Underlying text: English Wikipedia articles written by Wikipedia contributors\n"
+        "Per-article titles and source URLs are listed in article_attribution.csv and sources.csv.\n"
         "The dataset card identifies Creative Commons Attribution-ShareAlike licensing; source metadata "
         "also references CC BY-SA 3.0 and the GNU Free Documentation License. Review the exact dataset "
         "card and license obligations before use or redistribution.\n"
@@ -139,6 +151,7 @@ def import_wikitext103(output_dir: str | Path, *, shard_count: int = 80,
         "training_ready": False,
         "required_next_step": "adult rights review for Romania/EU; complete every row in sources.csv",
         "attribution_file": "ATTRIBUTION.txt",
+        "article_attribution_file": "article_attribution.csv",
     }
     (output_dir / "import_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
