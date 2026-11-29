@@ -27,7 +27,7 @@ def test_v5e8_profile_is_eight_replica_strict_negative_only():
     assert config["data"]["state_count"] == 32
     assert config["model"]["output_vocab_size"] == 256
     assert config["training"]["max_steps"] == 1_000_000
-    assert config["training"]["wallclock_seconds"] <= 8 * 3600 + 30 * 60
+    assert config["training"]["wallclock_seconds"] <= 7 * 3600 + 30 * 60
     assert config["training"]["precision"] == "bf16"
     assert config["training"]["gradient_clip_mode"] == "adaptive"
     assert config["training"]["batch_size"] * config["training"]["grad_accum"] * 8 == 8
