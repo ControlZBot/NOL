@@ -302,58 +302,45 @@ def build_dataset(input_dir, source_manifest, output_dir, *, stride=1024,
         raise ValueError("stride and max_samples_per_split must be positive")
     documents = load_documents(input_dir, Path(source_manifest), min_document_bytes, min_source_documents)
     splits = split_documents(documents, seed)
-    article_splits = {}
-    all_article_hashes = set()
+    source_item_splits = {}
+    all_source_item_hashes = set()
     for split_name, split_documents_rows in splits.items():
-        article_hashes = set()
+        split_item_hashes = set()
         for document in split_documents_rows:
-            raw_hashes = document["provenance"].get("article_title_hashes", "")
-            if not raw_hashes:
-                raise ValueError(f"missing per-article identity hashes for {document['path']}")
-            if not document["provenance"].get("article_count", ""):
-                raise ValueError(f"missing article_count for {document['path']}")
+            provenance = document["provenance"]
+            raw_hashes = provenance.get("source_item_hashes") or provenance.get("article_title_hashes", "")
+            raw_titles = provenance.get("source_item_titles") or provenance.get("article_titles", "")
+            raw_urls = provenance.get("source_item_urls") or provenance.get("article_urls", "")
+            raw_count = provenance.get("source_item_count") or provenance.get("article_count", "")
+            if not raw_hashes or not raw_count:
+                raise ValueError(f"missing source-item identity metadata for {document['path']}")
             try:
-                hashes = json.loads(raw_hashes)
+                hashes, titles, item_urls = json.loads(raw_hashes), json.loads(raw_titles), json.loads(raw_urls)
             except json.JSONDecodeError as exc:
-                raise ValueError(f"invalid article_title_hashes JSON for {document['path']}") from exc
-            raw_titles = document["provenance"].get("article_titles", "")
-            raw_urls = document["provenance"].get("article_urls", "")
-            try:
-                titles = json.loads(raw_titles)
-                article_urls = json.loads(raw_urls)
-            except json.JSONDecodeError as exc:
-                raise ValueError(f"invalid article attribution JSON for {document['path']}") from exc
-            if not isinstance(titles, list) or not isinstance(article_urls, list):
-                raise ValueError(f"invalid article attribution lists for {document['path']}")
-            if any(not isinstance(title, str) or not title.strip() for title in titles):
-                raise ValueError(f"empty article title in attribution metadata for {document['path']}")
-            expected_title_hashes = [
-                hashlib.sha256(title.casefold().strip().encode("utf-8")).hexdigest()
-                for title in titles
-            ]
-            if hashes != expected_title_hashes:
-                raise ValueError(f"article identity hashes do not match titles for {document['path']}")
-            if len(titles) != len(hashes) or len(article_urls) != len(hashes):
-                raise ValueError(f"article attribution count mismatch for {document['path']}")
-            if any(not isinstance(url, str) or not url.startswith("https://en.wikipedia.org/wiki/") for url in article_urls):
-                raise ValueError(f"invalid per-article Wikipedia URL for {document['path']}")
-            if not isinstance(hashes, list) or not hashes or any(
-                not isinstance(value, str) or len(value) != 64
-                or any(character not in "0123456789abcdef" for character in value.lower())
-                for value in hashes
-            ) or len(set(hashes)) != len(hashes):
-                raise ValueError(f"invalid article identity list for {document['path']}")
-            declared_count = document["provenance"].get("article_count", "")
-            if declared_count and int(declared_count) != len(hashes):
-                raise ValueError(f"article_count mismatch for {document['path']}")
-            overlap = article_hashes.intersection(hashes)
+                raise ValueError(f"invalid source-item attribution JSON for {document['path']}") from exc
+            if not isinstance(hashes, list) or not isinstance(titles, list) or not isinstance(item_urls, list):
+                raise ValueError(f"source-item attribution fields must be lists for {document['path']}")
+            if not hashes or any(not isinstance(title, str) or not title.strip() for title in titles):
+                raise ValueError(f"empty source-item identity metadata for {document['path']}")
+            expected_hashes = [hashlib.sha256(title.casefold().strip().encode("utf-8")).hexdigest() for title in titles]
+            if hashes != expected_hashes:
+                raise ValueError(f"source-item hashes do not match titles for {document['path']}")
+            if len(titles) != len(hashes) or len(item_urls) != len(hashes):
+                raise ValueError(f"source-item attribution count mismatch for {document['path']}")
+            if any(not isinstance(url, str) or not url.startswith(("https://", "http://")) for url in item_urls):
+                raise ValueError(f"invalid source-item URL for {document['path']}")
+            if any(not isinstance(value, str) or len(value) != 64 or any(ch not in "0123456789abcdef" for ch in value.lower()) for value in hashes) or len(set(hashes)) != len(hashes):
+                raise ValueError(f"invalid source-item identity list for {document['path']}")
+            if int(raw_count) != len(hashes):
+                raise ValueError(f"source_item_count mismatch for {document['path']}")
+            overlap = split_item_hashes.intersection(hashes)
             if overlap:
-                raise ValueError(f"duplicate article identity within {split_name} split")
-            article_hashes.update(hashes)
-        article_splits[split_name] = sorted(article_hashes)
-        if all_article_hashes.intersection(article_hashes):
-            raise ValueError("article-level leakage detected across document splits")
-        all_article_hashes.update(article_hashes)
+                raise ValueError(f"duplicate source-item identity within {split_name} split")
+            split_item_hashes.update(hashes)
+        source_item_splits[split_name] = sorted(split_item_hashes)
+        if all_source_item_hashes.intersection(split_item_hashes):
+            raise ValueError("source-item leakage detected across document splits")
+        all_source_item_hashes.update(split_item_hashes)
     trie, word_counts = build_trie(splits["train"], min_word_frequency)
     reports = {}
     for index, name in enumerate(("train", "validation", "test")):
@@ -384,10 +371,16 @@ def build_dataset(input_dir, source_manifest, output_dir, *, stride=1024,
         "document_level_splits": {
             name: [doc["path"] for doc in rows] for name, rows in splits.items()
         },
+        "source_item_split_audit": {
+            "source_item_identity_hashes_present": bool(all_source_item_hashes),
+            "source_item_counts_by_split": {name: len(values) for name, values in source_item_splits.items()},
+            "source_item_hashes_disjoint": True,
+        },
         "article_level_split_audit": {
-            "article_identity_hashes_present": bool(all_article_hashes),
-            "article_counts_by_split": {name: len(values) for name, values in article_splits.items()},
+            "article_identity_hashes_present": bool(all_source_item_hashes),
+            "article_counts_by_split": {name: len(values) for name, values in source_item_splits.items()},
             "article_hashes_disjoint": True,
+            "legacy_alias_of": "source_item_split_audit",
         },
         "source_documents": [
             {
@@ -395,6 +388,10 @@ def build_dataset(input_dir, source_manifest, output_dir, *, stride=1024,
                 "raw_sha256": doc["raw_sha256"], "bytes": len(doc["bytes"]),
                 "title": doc["provenance"]["title"],
                 "dataset_revision": doc["provenance"].get("dataset_revision", ""),
+                "source_item_count": int(doc["provenance"].get("source_item_count", doc["provenance"].get("article_count", 0)) or 0),
+                "source_item_hashes": json.loads(doc["provenance"].get("source_item_hashes", doc["provenance"].get("article_title_hashes", "[]")) or "[]"),
+                "source_item_titles": json.loads(doc["provenance"].get("source_item_titles", doc["provenance"].get("article_titles", "[]")) or "[]"),
+                "source_item_urls": json.loads(doc["provenance"].get("source_item_urls", doc["provenance"].get("article_urls", "[]")) or "[]"),
                 "article_count": int(doc["provenance"].get("article_count", 0) or 0),
                 "article_title_hashes": json.loads(doc["provenance"].get("article_title_hashes", "[]") or "[]"),
                 "article_titles": json.loads(doc["provenance"].get("article_titles", "[]") or "[]"),
