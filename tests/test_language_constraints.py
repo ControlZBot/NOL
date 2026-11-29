@@ -158,3 +158,29 @@ def test_builder_rejects_article_identity_leakage_across_shards(tmp_path):
             stride=64, min_document_bytes=100, min_source_documents=3,
         )
 
+
+
+def test_builder_accepts_generic_book_source_items_without_wikipedia_fields(tmp_path):
+    raw_dir, source_manifest = _write_fixture(tmp_path)
+    with source_manifest.open("r", encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    fields = [key for key in rows[0] if not key.startswith("article_")]
+    for row in rows:
+        title = row["title"]
+        digest = hashlib.sha256(title.casefold().strip().encode("utf-8")).hexdigest()
+        row["source_item_count"] = "1"
+        row["source_item_titles"] = json.dumps([title])
+        row["source_item_urls"] = json.dumps([row["source_url"]])
+        row["source_item_hashes"] = json.dumps([digest])
+    with source_manifest.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+    report = build_dataset(
+        raw_dir, source_manifest, tmp_path / "generic_out", stride=64,
+        max_samples_per_split=100, min_document_bytes=100, min_source_documents=3,
+    )
+    audit = report["source_item_split_audit"]
+    assert audit["source_item_identity_hashes_present"] is True
+    assert audit["source_item_hashes_disjoint"] is True
+    assert sum(audit["source_item_counts_by_split"].values()) == 3
