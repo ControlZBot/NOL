@@ -230,6 +230,7 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
         xm.rendezvous("nol-language-initial-validation")
 
         while step < max_steps:
+            step_started = time.monotonic()
             batches = []
             for _ in range(accumulation):
                 try:
@@ -275,9 +276,20 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
             if not math.isfinite(clipping["pre_clip_global_norm"]) or clipping["pre_clip_global_norm"] <= 0:
                 raise FloatingPointError(f"invalid gradient norm at step {step}")
             xm.optimizer_step(optimizer, barrier=True)
+            step_seconds = max(time.monotonic() - step_started, 1e-9)
+            elapsed_seconds = max(time.monotonic() - started, 1e-9)
+            global_batch_size = batch_size * accumulation * world_size
+            completed_updates = step + 1
+            steps_per_second = completed_updates / elapsed_seconds
+            examples_per_second = completed_updates * global_batch_size / elapsed_seconds
 
             row = {
                 "step": step, "learning_rate": lr,
+                "step_seconds": step_seconds,
+                "elapsed_seconds": elapsed_seconds,
+                "steps_per_second": steps_per_second,
+                "examples_per_second": examples_per_second,
+                "context_bytes_per_second": examples_per_second * model_config.max_seq_len,
                 "train_loss": float(torch.stack(losses).mean().cpu()),
                 "train_forbidden_mass": float(torch.stack(negative_masses).mean().cpu()),
                 "gradient_norm_pre_clip": clipping["pre_clip_global_norm"],
@@ -357,6 +369,11 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
                 "mixture_train_examples_per_epoch": len(train_data),
                 "global_batch_size": batch_size * accumulation * world_size,
                 "nominal_example_presentations": step * batch_size * accumulation * world_size,
+                "nominal_context_bytes_processed": step * batch_size * accumulation * world_size * model_config.max_seq_len,
+                "observed_steps_per_second": step / max(time.monotonic() - started, 1e-9),
+                "estimated_steps_at_wallclock_budget": (
+                    step / max(time.monotonic() - started, 1e-9)
+                ) * wallclock_seconds,
                 "approximate_mixture_passes": (step * batch_size * accumulation * world_size) / len(train_data),
                 "data_contract_sha256": contract_hash, "metrics": final_metrics,
                 "limitations": [
