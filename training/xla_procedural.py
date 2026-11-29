@@ -221,6 +221,25 @@ def _worker(index, config_path, data_dir, resume_path):
     min_lr_ratio = float(training.get("min_lr_ratio", 0.15))
     stop_reason = "max_steps_reached"
 
+    best_path = output_dir / "checkpoint_best_validation.pt"
+    best_validation_loss = float("inf")
+    if rank == 0:
+        initial_validation = evaluate_procedural(
+            model, validation, batch_size, device,
+            mass_budget=mass_budget, objective_config=objective,
+        )
+        best_validation_loss = float(initial_validation["mean_negative_set_loss"])
+        temporary_best = best_path.with_suffix(".pt.tmp")
+        torch.save(_cpu_tree(model.state_dict()), temporary_best)
+        os.replace(temporary_best, best_path)
+        (output_dir / "best_validation.json").write_text(
+            json.dumps({
+                "step": start_step - 1,
+                "validation_loss": best_validation_loss,
+                "selection_metric": "validation.mean_negative_set_loss",
+            }, indent=2), encoding="utf-8"
+        )
+    xm.rendezvous("nol-initial-validation-complete")
     log = metrics_path.open("a", encoding="utf-8") if rank == 0 else None
     try:
         while step < max_steps:
@@ -298,28 +317,45 @@ def _worker(index, config_path, data_dir, resume_path):
                     log.flush()
 
             if eval_every > 0 and (step + 1) % eval_every == 0:
-                validation_metrics = evaluate_procedural(
-                    model, validation, batch_size, device,
-                    mass_budget=mass_budget, objective_config=objective,
-                )
+                xm.rendezvous(f"nol-validation-before-{step}")
                 if rank == 0:
-                    row["validation"] = validation_metrics
+                    validation_metrics = evaluate_procedural(
+                        model, validation, batch_size, device,
+                        mass_budget=mass_budget, objective_config=objective,
+                    )
+                    validation_loss = float(validation_metrics["mean_negative_set_loss"])
+                    if validation_loss < best_validation_loss:
+                        best_validation_loss = validation_loss
+                        temporary_best = best_path.with_suffix(".pt.tmp")
+                        torch.save(_cpu_tree(model.state_dict()), temporary_best)
+                        os.replace(temporary_best, best_path)
+                        (output_dir / "best_validation.json").write_text(
+                            json.dumps({
+                                "step": step,
+                                "validation_loss": validation_loss,
+                                "selection_metric": "validation.mean_negative_set_loss",
+                            }, indent=2), encoding="utf-8"
+                        )
                     log.write(json.dumps({
                         "step": step, "event": "validation",
                         "metrics": validation_metrics,
-                    }, sort_keys=True) + "\n")
+                        "best_validation_loss": best_validation_loss,
+                    }, sort_keys=True) + "\\n")
                     log.flush()
+                xm.rendezvous(f"nol-validation-after-{step}")
 
             if full_eval_every > 0 and (step + 1) % full_eval_every == 0:
-                full_metrics = {
-                    "train": evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget, objective_config=objective),
-                    "test_in_distribution": evaluate_procedural(model, test, batch_size, device, mass_budget=mass_budget, objective_config=objective),
-                    "test_held_out_rules": evaluate_procedural(model, held_out, batch_size, device, mass_budget=mass_budget, objective_config=objective),
-                }
+                xm.rendezvous(f"nol-full-eval-before-{step}")
                 if rank == 0:
+                    full_metrics = {
+                        "train": evaluate_procedural(model, train_data, batch_size, device, mass_budget=mass_budget, objective_config=objective),
+                        "test_in_distribution": evaluate_procedural(model, test, batch_size, device, mass_budget=mass_budget, objective_config=objective),
+                        "test_held_out_rules": evaluate_procedural(model, held_out, batch_size, device, mass_budget=mass_budget, objective_config=objective),
+                    }
                     (output_dir / f"evaluation_step_{step}.json").write_text(
                         json.dumps(full_metrics, indent=2), encoding="utf-8"
                     )
+                xm.rendezvous(f"nol-full-eval-after-{step}")
 
             step += 1
             if save_every > 0 and step % save_every == 0:
