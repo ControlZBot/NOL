@@ -47,7 +47,8 @@ def test_language_tpu_profile_uses_1024_byte_context_and_eight_core_budget():
     worker_body = trainer[trainer.index("def _worker"):trainer.index("def train_tpu_language")]
     assert 'xr.device_type()' in worker_body
     assert '"optimizer_step_called": False' in trainer
-    assert trainer.index("xm.reduce_gradients(optimizer)") < trainer.index("clipping = clip_gradients_", trainer.index("while step < max_steps"))
+    loop_start = trainer.index("while step < max_steps")
+    assert trainer.index("xm.reduce_gradients(optimizer)", loop_start) < trainer.index("_clip_gradients_xla_(", loop_start)
     assert "optimizer.step()" in trainer and "xm.mark_step()" in trainer
     assert "loss_values_finite" in trainer
     assert "if not torch.isfinite(loss.detach()).all()" not in trainer
@@ -89,6 +90,7 @@ def test_language_training_mode_is_explicitly_gated_and_detached():
     assert 'if mode != "prepare_corpus" and not found_source_sha:' in source
     assert "kaggle_english_logic_tpu_v5e8.ipynb" in source
     assert "checkpoint_final[.]pt" in source
+    trainer = (ROOT / "training/xla_language.py").read_text(encoding="utf-8")
     assert "logic_prepared_file_sha256" in trainer
     assert "preflight[.]json" in source
     assert "prepare_wikitext103_corpus.ipynb" in source
@@ -105,8 +107,8 @@ def test_xla_resident_adaptive_clipping_matches_parameter_relative_limit():
     import torch
     from training.xla_language import _clip_gradients_xla_
 
-    parameter = torch.nn.Parameter(torch.tensor([3.0, 4.0]))
-    parameter.grad = torch.tensor([3.0, 4.0])
+    parameter = torch.nn.Parameter(torch.tensor([[3.0, 4.0]]))
+    parameter.grad = torch.tensor([[3.0, 4.0]])
     bias = torch.nn.Parameter(torch.tensor([2.0]))
     bias.grad = torch.tensor([10.0])
     metrics = _clip_gradients_xla_(
