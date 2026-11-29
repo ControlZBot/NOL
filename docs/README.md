@@ -12,6 +12,7 @@ This directory contains the curated entry points for the repository. Older exper
 ## Technical references
 
 - [Architecture specification](../ARCHITECTURE.md)
+- [NAPS prototype](../research/NAPS_PROTOTYPE.md) — bounded latent activation-pathway exploration, current implementation boundary, tests, and integration criteria.
 - [Unified constraint systems design](../CONSTRAINT_SYSTEMS_DESIGN.md)
 - [Negative objective diagnostics](../research/NEGATIVE_OBJECTIVE_DIAGNOSTIC.md)
 - [Procedural experiment matrix](../research/PROCEDURAL_EXPERIMENT_MATRIX.md)
