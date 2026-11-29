@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import json
 import random
 import re
@@ -36,6 +37,15 @@ def normalize_english(raw: bytes) -> bytes:
     }
     for old, new in replacements.items():
         text = text.replace(old, new)
+    wiki_replacements = {
+        "@-@": "-", "@,@": ",", "@.@": ".", "@:@": ":",
+        "-LRB-": "(", "-RRB-": ")", "-LSB-": "[",
+        "-RSB-": "]", "-LCB-": "{", "-RCB-": "}",
+        "<unk>": " ",
+    }
+    for old, new in wiki_replacements.items():
+        text = text.replace(old, new)
+    text = html.unescape(text)
     text = "".join(ch if ord(ch) < 128 else " " for ch in text)
     text = re.sub(r"[^A-Za-z0-9\s.,!?;:'\"()\[\]{}:-]", " ", text)
     text = re.sub(r"[ \t]+", " ", text)
@@ -298,8 +308,10 @@ def build_dataset(input_dir, source_manifest, output_dir, *, stride=1024,
             except json.JSONDecodeError as exc:
                 raise ValueError(f"invalid article_title_hashes JSON for {document['path']}") from exc
             if not isinstance(hashes, list) or not hashes or any(
-                not isinstance(value, str) or len(value) != 64 for value in hashes
-            ):
+                not isinstance(value, str) or len(value) != 64
+                or any(character not in "0123456789abcdef" for character in value.lower())
+                for value in hashes
+            ) or len(set(hashes)) != len(hashes):
                 raise ValueError(f"invalid article identity list for {document['path']}")
             declared_count = document["provenance"].get("article_count", "")
             if declared_count and int(declared_count) != len(hashes):
