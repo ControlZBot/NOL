@@ -558,3 +558,27 @@ def test_procedural_manifest_rejects_tampered_rule_state_count(tmp_path):
     manifest["splits"]["train"]["rule_signatures"][0]["state_count"] = 16
     with pytest.raises(ValueError, match="rules do not match state_count"):
         _validate_procedural_manifest(manifest, {"state_count": 32})
+
+
+
+def test_run35_state32_dataset_loader_uses_extended_symbol_alphabet(tmp_path):
+    from data.procedural_constraints import SYMBOLS
+
+    write_dataset(
+        tmp_path,
+        seed=1337,
+        per_rule=2,
+        train_per_rule=3,
+        state_count=32,
+    )
+    dataset = ProceduralNegativeDataset(tmp_path, "train")
+    assert len(dataset) == 24 * 3
+    assert dataset.state_alphabet_ids[0] == tuple(
+        ord(symbol) for symbol in SYMBOLS[:32]
+    )
+    assert all(
+        ord(SYMBOLS[state]) in dataset.state_alphabet_ids[index]
+        for index, legal_states in enumerate(dataset.legal_class_ids)
+        for state in range(32)
+        if ord(SYMBOLS[state]) in dataset.state_alphabet_ids[index]
+    )
