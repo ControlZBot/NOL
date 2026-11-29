@@ -349,7 +349,7 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
             optimizer.step()
             xm.mark_step()
             step_seconds = max(time.monotonic() - step_started, 1e-9)
-            elapsed_seconds = max(time.monotonic() - started, 1e-9)
+            elapsed_seconds = max(elapsed_total(), 1e-9)
             global_batch_size = batch_size * accumulation * world_size
             completed_updates = step + 1
             steps_per_second = completed_updates / elapsed_seconds
