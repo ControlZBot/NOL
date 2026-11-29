@@ -91,7 +91,10 @@ class EnglishLogicMixture(Dataset):
         self.logic = logic
         self.english_per_logic = int(english_per_logic)
         self.group_size = self.english_per_logic + 1
-        self.groups = len(english) // self.english_per_logic
+        self.groups = max(
+            (len(english) + self.english_per_logic - 1) // self.english_per_logic,
+            len(logic),
+        )
 
     def __len__(self):
         return self.groups * self.group_size
@@ -100,7 +103,8 @@ class EnglishLogicMixture(Dataset):
         group, slot = divmod(index, self.group_size)
         if slot == self.english_per_logic:
             return self.logic[group % len(self.logic)]
-        return self.english[group * self.english_per_logic + slot]
+        english_index = (group * self.english_per_logic + slot) % len(self.english)
+        return self.english[english_index]
 
 
 @torch.no_grad()
