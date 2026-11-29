@@ -54,7 +54,7 @@ def normalize_english(raw: bytes) -> bytes:
     text = text.encode("ascii", errors="ignore").decode("ascii")
     text = re.sub(r"[^A-Za-z0-9\s.,!?;:'\"()\[\]{}:&-]", " ", text)
     text = re.sub(r"[ \t]+", " ", text)
-    return text.encode("ascii", errors="strict")
+    return text.strip().encode("ascii", errors="strict")
 
 
 def strip_gutenberg_boilerplate(raw: bytes) -> bytes:
