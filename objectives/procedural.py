@@ -38,17 +38,16 @@ def _dense_negative_mask(logits, negative_class_ids, negative_id_mask):
         raise TypeError("negative_id_mask must be boolean")
     ids = negative_class_ids.to(device=logits.device, dtype=torch.long)
     selected = negative_id_mask.to(device=logits.device)
-    if bool(selected.any()) and bool(
-        ((ids[selected] < 0) | (ids[selected] >= logits.shape[-1])).any()
+    if logits.device.type != "xla" and bool(
+        (((ids < 0) | (ids >= logits.shape[-1])) & selected).any()
     ):
         raise ValueError("a marked negative class ID is outside the output vocabulary")
-    dense = torch.zeros_like(logits, dtype=torch.bool)
-    if bool(selected.any()):
-        batch, time, _ = ids.shape
-        rows = torch.arange(batch, device=logits.device)[:, None, None].expand_as(ids)
-        cols = torch.arange(time, device=logits.device)[None, :, None].expand_as(ids)
-        dense[rows[selected], cols[selected], ids[selected]] = True
-    return dense
+    class_counts = torch.zeros_like(logits, dtype=torch.int32)
+    class_counts.scatter_add_(
+        dim=-1, index=ids.clamp(0, logits.shape[-1] - 1),
+        src=selected.to(torch.int32),
+    )
+    return class_counts > 0
 
 
 def compute_procedural_objective(
@@ -101,7 +100,8 @@ def compute_procedural_objective(
             probabilities = log_probs.exp().clamp(max=1.0 - eps)
             per_class = -torch.log1p(-probabilities)
         per_position = (per_class * dense).sum(dim=-1) / counts.clamp_min(1)
-        loss = per_position[valid].mean() if bool(valid.any()) else logits.sum() * 0.0
+        valid_count = valid.sum().clamp_min(1)
+        loss = (per_position * valid).sum() / valid_count
     elif name == "per_class_negative_hinge":
         dense = _dense_negative_mask(logits, negative_class_ids, negative_id_mask)
         inner = per_class_negative_hinge_loss(
@@ -126,15 +126,10 @@ def compute_procedural_objective(
     valid = dense.any(dim=-1)
     raw_probabilities = logits.float().softmax(dim=-1)
     position_mass = (raw_probabilities * dense).sum(dim=-1)
-    selected_mass = position_mass[valid]
-    if selected_mass.numel():
-        mean_mass = selected_mass.mean()
-        max_mass = selected_mass.max()
-        active_fraction = (selected_mass > mass_budget).float().mean()
-    else:
-        mean_mass = logits.new_zeros((), dtype=torch.float32)
-        max_mass = logits.new_zeros((), dtype=torch.float32)
-        active_fraction = logits.new_zeros((), dtype=torch.float32)
+    valid_count = valid.sum().clamp_min(1)
+    mean_mass = (position_mass * valid).sum() / valid_count
+    max_mass = position_mass.masked_fill(~valid, 0.0).max()
+    active_fraction = ((position_mass > mass_budget) & valid).float().sum() / valid_count
     return ProceduralObjectiveStats(
         loss=loss,
         negative_mass=mean_mass.detach(),
