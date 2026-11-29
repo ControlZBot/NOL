@@ -35,6 +35,8 @@ def test_language_tpu_profile_uses_1024_byte_context_and_eight_core_budget():
     assert config["model"]["output_vocab_size"] == 256
     assert config["data"]["format"] == "english_lexicon_plus_procedural_logic"
     assert config["data"]["target_raw_corpus_bytes"] == 1_073_741_824
+    assert config["data"]["source_profile"] == "wikimedia_wikipedia_20231101_en"
+    assert config["data"]["source_revision"] == "ad5752b5e625abfcdeefe5ae0ad2c3721c4b2619"
     assert config["data"]["minimum_raw_corpus_bytes"] == config["data"]["target_raw_corpus_bytes"]
     assert config["data"]["min_source_documents"] >= 30
     assert config["data"]["english_per_logic"] == 19
