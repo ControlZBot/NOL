@@ -2,17 +2,23 @@
 
 ## Chosen starter corpus
 
-The initial English source is WikiText-103 raw v1 pinned to upstream dataset revision `00aa25585682d4957f9e86edc73f59be7419af99`, a character-preserving dataset derived from verified Good and Featured English Wikipedia articles. The dataset card reports roughly 100 million tokens and about 549 MB of generated text, with roughly 546.5 MB in the training split. It retains case, punctuation, and numbers, making it more suitable for byte-level experiments than a word-tokenized dataset.
+The primary 1 GiB English corpus source is the pinned Wikimedia English Wikipedia snapshot `wikimedia/wikipedia`, configuration `20231101.en`, revision `ad5752b5e625abfcdeefe5ae0ad2c3721c4b2619`. The dataset files are listed as 11.6 GB on the dataset repository; that is the upstream dataset-file size, not the size of the cleaned text output. The importer streams article records and stops after writing at least 1,073,741,824 bytes of cleaned UTF-8 article text.
 
-The corpus importer is tools/import_wikitext103.py. It groups article text into 80 shards and writes per-shard article-title hashes so the builder can verify that no source article crosses train/validation/test splits. The Kaggle preparation notebook emits the same manifest schema. It also repairs common WikiText tokenization artifacts such as @-@ and -LRB-. It writes:
-- raw_text/*.txt — source text shards;
-- sources.csv — one provenance row per shard, intentionally marked not_reviewed;
-- ATTRIBUTION.txt — dataset and source attribution;
-- import_report.json — counts and byte size.
+The importer is `tools/import_wikimedia_wikipedia.py`. It:
+- streams the pinned English configuration rather than downloading the entire source snapshot first;
+- removes MediaWiki markup using `mwparserfromhell`;
+- writes approximately 32 MiB raw-text shards, requiring at least 30 shards;
+- preserves article titles, source URLs and stable title hashes in generic source-item metadata;
+- writes `article_attribution.csv`, `sources.csv`, `ATTRIBUTION.txt` and `import_report.json`;
+- deduplicates repeated article titles and identical article payloads before writing.
 
-This output is not training-ready. An adult reviewer must review the exact dataset card and licensing terms for Romania/EU, then complete every row in sources.csv with the exact license name, substantive review notes, and a link to the reviewed license/source terms, in addition to the reviewer role, date, and Romania/EU jurisdiction. The runtime loader rejects missing article identity hashes, incomplete prepared-file hashes, or incomplete rights evidence. The strict source-manifest validator rejects not_reviewed and blank review fields. Do not edit the status to approved without a real review.
+The Kaggle CPU notebook is `notebooks/prepare_wikimedia_english_corpus.ipynb`, launched through the `prepare_corpus` workflow mode. It creates a corpus ZIP; it does not train NOL or use TPU resources. The archive has not yet been generated in Kaggle.
 
-The source is derived from Wikipedia and includes encyclopedic content, not just conversational prose. That is a deliberate starter corpus trade-off: it provides substantial, varied English text, but does not represent every style of everyday English. The first run should not be described as broad English mastery.
+The generated Wikimedia manifest deliberately remains `not_reviewed`. The dataset card lists CC BY-SA 3.0 and the GNU Free Documentation License. A qualified adult must review the exact dataset card, attribution and share-alike obligations for Romania/EU, then complete every shard row in `sources.csv`. The strict source-manifest validator rejects unreviewed status and incomplete review records. Do not mark the source approved without a real review.
+
+WikiText-103 raw v1 remains available as a smaller alternate source through `tools/import_wikitext103.py`, but its approximately 546.5 MB training split cannot meet the 1 GiB minimum by itself. A separate Project Gutenberg importer exists for individually reviewed works; it refuses catalog-only candidates and requires explicit adult/qualified review.
+
+The chosen Wikimedia corpus is encyclopedic, not conversational. The 1 GiB target is a data-volume gate, not evidence of legal clearance, language coverage or model quality. Later corpus versions should add genuinely different reviewed sources rather than duplicate Wikipedia text to increase bytes.
 
 ## English negative constraints
 
