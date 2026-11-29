@@ -395,7 +395,10 @@ def _worker(index, config_path, data_dir, resume_path):
                 "device": str(device), "elapsed_seconds": time.monotonic() - started,
                 "model_parameters": model.parameter_count(),
                 "precision": precision, "objective": objective,
-                "best_validation_loss": best_validation_loss,\n                "global_batch_size": batch_size * accumulation * world_size,\n                "nominal_example_presentations": step * batch_size * accumulation * world_size,\n                "approximate_dataset_passes": (step * batch_size * accumulation * world_size) / len(train_data),
+                "best_validation_loss": best_validation_loss,
+                "global_batch_size": batch_size * accumulation * world_size,
+                "nominal_example_presentations": step * batch_size * accumulation * world_size,
+                "approximate_dataset_passes": (step * batch_size * accumulation * world_size) / len(train_data),
                 "data_contract_sha256": contract_hash,
                 "metrics": final_metrics,
             }
