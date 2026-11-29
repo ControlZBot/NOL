@@ -77,6 +77,8 @@ def strip_gutenberg_boilerplate(raw: bytes) -> bytes:
 def load_documents(input_dir: Path, manifest_path: Path, min_bytes: int, min_source_documents: int):
     records = load_source_manifest(manifest_path)
     paths = sorted(input_dir.rglob("*.txt"))
+    if any(path.is_symlink() for path in paths):
+        raise ValueError("raw corpus must not contain symlinked text files")
     relative_paths = [path.relative_to(input_dir).as_posix() for path in paths]
     match_source_records(relative_paths, records)
     documents, seen = [], set()
@@ -302,7 +304,9 @@ def build_dataset(input_dir, source_manifest, output_dir, *, stride=1024,
         for document in split_documents_rows:
             raw_hashes = document["provenance"].get("article_title_hashes", "")
             if not raw_hashes:
-                continue
+                raise ValueError(f"missing per-article identity hashes for {document['path']}")
+            if not document["provenance"].get("article_count", ""):
+                raise ValueError(f"missing article_count for {document['path']}")
             try:
                 hashes = json.loads(raw_hashes)
             except json.JSONDecodeError as exc:
