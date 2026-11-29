@@ -22,8 +22,8 @@ BOS = 256
 CONTEXT_BYTES = 1023
 SEQUENCE_BYTES = CONTEXT_BYTES + 1
 NEGATIVE_WIDTH = 255
-WORD_RE = re.compile(rb"[a-z]+(?:'[a-z]+)*$")
-TOKEN_RE = re.compile(rb"[a-z]+(?:'[a-z]+)*")
+WORD_RE = re.compile(rb"[A-Za-z]+(?:'[A-Za-z]+)*$")
+TOKEN_RE = re.compile(rb"[A-Za-z]+(?:'[A-Za-z]+)*")
 BOUNDARY_BYTES = set(b" \t\r\n.,!?;:-'\"()[]{}")
 
 
@@ -36,7 +36,6 @@ def normalize_english(raw: bytes) -> bytes:
     }
     for old, new in replacements.items():
         text = text.replace(old, new)
-    text = text.lower()
     text = "".join(ch if ord(ch) < 128 else " " for ch in text)
     text = re.sub(r"[^a-z0-9\s.,!?;:'\"()\[\]{}:-]", " ", text)
     text = re.sub(r"[ \t]+", " ", text)
