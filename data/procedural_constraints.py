@@ -428,6 +428,16 @@ def write_dataset(
             "rule_signatures": [signature_rows[key] for key in sorted(signature_rows)],
         }
 
+    prepared_hashes = {}
+    for path in sorted(root.iterdir()):
+        if not path.is_file() or path.name == "manifest.json":
+            continue
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+        prepared_hashes[path.name] = digest.hexdigest()
+    summary["prepared_file_sha256"] = prepared_hashes
     (root / "manifest.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     return summary
 
