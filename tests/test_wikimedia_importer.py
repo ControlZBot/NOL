@@ -35,3 +35,38 @@ def test_wikimedia_markup_is_converted_to_readable_text():
     assert "system" in cleaned
     assert "NOL|" not in cleaned
     assert "{{" not in cleaned
+
+
+def test_wikimedia_import_writes_unreviewed_shards_and_full_article_ledger(tmp_path, monkeypatch):
+    import csv
+    import sys
+    from types import SimpleNamespace
+    from tools.import_wikimedia_wikipedia import import_wikimedia_english
+
+    rows = [
+        {
+            "id": str(index),
+            "title": f"English article {index}",
+            "url": f"https://en.wikipedia.org/wiki/English_article_{index}",
+            "text": "A varied English article body with words and punctuation. " * 24,
+        }
+        for index in range(40)
+    ]
+    monkeypatch.setitem(sys.modules, "datasets", SimpleNamespace(
+        load_dataset=lambda *args, **kwargs: iter(rows)
+    ))
+    report = import_wikimedia_english(
+        tmp_path / "corpus", target_bytes=36_000, shard_bytes=1,
+        min_article_bytes=256,
+    )
+    assert report["raw_text_bytes"] >= 36_000
+    assert report["source_shards"] >= 30
+    assert report["rights_status"] == "not_reviewed"
+    with (tmp_path / "corpus" / "sources.csv").open(encoding="utf-8", newline="") as handle:
+        sources = list(csv.DictReader(handle))
+    assert len(sources) >= 30
+    assert all(row["rights_status"] == "not_reviewed" for row in sources)
+    assert all(row["source_item_count"] == "1" for row in sources)
+    with (tmp_path / "corpus" / "article_attribution.csv").open(encoding="utf-8", newline="") as handle:
+        attribution = list(csv.DictReader(handle))
+    assert len(attribution) == report["articles_imported"]
