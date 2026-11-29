@@ -28,7 +28,7 @@ def article_identity(title: str, url: str) -> tuple[str, str, str]:
         raise ValueError("Wikipedia article title is empty")
     url = str(url).strip()
     parsed = urlparse(url)
-    if parsed.scheme != "https" or not parsed.hostname or not parsed.hostname.endswith("wikipedia.org") or not parsed.path.startswith("/wiki/"):
+    if parsed.scheme != "https" or not parsed.hostname or not (parsed.hostname == "wikipedia.org" or parsed.hostname.endswith(".wikipedia.org")) or not parsed.path.startswith("/wiki/"):
         url = "https://en.wikipedia.org/wiki/" + quote(title.replace(" ", "_"), safe="()_")
     digest = hashlib.sha256(title.casefold().encode("utf-8")).hexdigest()
     return title, url, digest
