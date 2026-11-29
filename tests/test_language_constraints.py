@@ -152,7 +152,7 @@ def test_builder_rejects_article_identity_leakage_across_shards(tmp_path):
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(rows)
-    with pytest.raises(ValueError, match="article-level leakage"):
+    with pytest.raises(ValueError, match="source-item leakage"):
         build_dataset(
             raw_dir, source_manifest, tmp_path / "out",
             stride=64, min_document_bytes=100, min_source_documents=3,
