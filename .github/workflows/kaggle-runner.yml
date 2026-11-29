@@ -415,7 +415,8 @@ jobs:
           STATUS="$(kaggle kernels status "$KERNEL_ID" 2>&1)"
           echo "Kaggle status before collection: $STATUS"
           if ! echo "$STATUS" | grep -Eiq 'complete'; then
-            echo "The latest Kaggle run is not complete; attempting recovery collection of available outputs."
+            echo "Refusing to collect partial outputs: the latest Kaggle run is not complete."
+            exit 1
           fi
 
       - name: Download compact evaluation report only
