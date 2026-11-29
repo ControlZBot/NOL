@@ -13,6 +13,7 @@ import html
 import json
 import random
 import re
+import unicodedata
 from pathlib import Path
 
 import numpy as np
@@ -46,7 +47,11 @@ def normalize_english(raw: bytes) -> bytes:
     for old, new in wiki_replacements.items():
         text = text.replace(old, new)
     text = html.unescape(text)
-    text = "".join(ch if ord(ch) < 128 else " " for ch in text)
+    # Transliterate decomposable Latin accents rather than splitting English
+    # names into fragments; unsupported non-Latin scripts are excluded from
+    # this explicitly English-only first corpus.
+    text = unicodedata.normalize("NFKD", text)
+    text = text.encode("ascii", errors="ignore").decode("ascii")
     text = re.sub(r"[^A-Za-z0-9\s.,!?;:'\"()\[\]{}:&-]", " ", text)
     text = re.sub(r"[ \t]+", " ", text)
     return text.encode("ascii", errors="strict")
