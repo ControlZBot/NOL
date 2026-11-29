@@ -17,6 +17,7 @@ on:
           - train
           - tpu_train
           - language_train
+          - prepare_corpus
           - collect
       research_dataset_id:
         description: "Optional Kaggle dataset ID containing the reviewed NOL corpus (owner/slug)"
@@ -132,7 +133,7 @@ jobs:
         run: python -m pip install --disable-pip-version-check --quiet kaggle
 
       - name: Build private source bundle
-        if: env.REQUESTED_MODE != 'collect'
+        if: env.REQUESTED_MODE != 'collect' && env.REQUESTED_MODE != 'prepare_corpus'
         shell: bash
         run: |
           set -euo pipefail
@@ -263,6 +264,10 @@ jobs:
               [[ "$CONFIRM_FULL_TRAINING" == "true" ]] || { echo "Language training is approval-gated; set confirm_full_training=true."; exit 1; }
               KAGGLE_TIMEOUT=30600
               ;;
+            prepare_corpus)
+              # CPU-only source acquisition and shard preparation; no TPU reservation.
+              KAGGLE_TIMEOUT=21600
+              ;;
             collect)
               echo "SELECTED_MODE=collect" >> "$GITHUB_ENV"
               echo "KAGGLE_TIMEOUT=0" >> "$GITHUB_ENV"
@@ -278,7 +283,10 @@ jobs:
           export SELECTED_MODE="$MODE"
           export KAGGLE_TIMEOUT="$KAGGLE_TIMEOUT"
           mkdir -p kaggle-kernel
-          if [[ "$MODE" == "language_train" ]]; then
+          if [[ "$MODE" == "prepare_corpus" ]]; then
+            cp notebooks/prepare_wikitext103_corpus.ipynb kaggle-kernel/prepare_wikitext103_corpus.ipynb
+            NOTEBOOK_FILE="prepare_wikitext103_corpus.ipynb"
+          elif [[ "$MODE" == "language_train" ]]; then
             cp notebooks/kaggle_english_logic_tpu_v5e8.ipynb kaggle-kernel/kaggle_english_logic_tpu_v5e8.ipynb
             NOTEBOOK_FILE="kaggle_english_logic_tpu_v5e8.ipynb"
           elif [[ "$MODE" == "tpu_train" ]]; then
@@ -330,13 +338,13 @@ jobs:
                   joined = joined.replace("RUN_MODE = 'profile'", f"RUN_MODE = '{notebook_mode}'", 1)
                   found_mode = True
               cell["source"] = joined.splitlines(keepends=True)
-          if mode not in {"tpu_train", "language_train"} and not found_mode:
+          if mode not in {"tpu_train", "language_train", "prepare_corpus"} and not found_mode:
               raise RuntimeError("Could not locate RUN_MODE selector in Kaggle notebook.")
           if not found_source_sha:
               raise RuntimeError("Could not locate expected source SHA placeholder in Kaggle notebook.")
-          if mode not in {"tpu_train", "language_train"} and not found_procedural_config:
+          if mode not in {"tpu_train", "language_train", "prepare_corpus"} and not found_procedural_config:
               raise RuntimeError("Could not locate procedural config placeholder in Kaggle notebook.")
-          if mode not in {"tpu_train", "language_train"} and not found_contextual_config:
+          if mode not in {"tpu_train", "language_train", "prepare_corpus"} and not found_contextual_config:
               raise RuntimeError("Could not locate contextual config placeholder in Kaggle notebook.")
           with open(path, "w", encoding="utf-8") as f:
               json.dump(notebook, f, indent=1)
@@ -354,9 +362,9 @@ jobs:
               "language": "python",
               "kernel_type": "notebook",
               "is_private": "true",
-              "enable_gpu": "false" if mode in {"tpu_train", "language_train"} else "true",
+              "enable_gpu": "false" if mode in {"tpu_train", "language_train", "prepare_corpus"} else "true",
               "enable_tpu": "true" if mode in {"tpu_train", "language_train"} else "false",
-              "machine_shape": "TpuV5E8" if mode in {"tpu_train", "language_train"} else "NvidiaTeslaT4",
+              "machine_shape": "TpuV5E8" if mode in {"tpu_train", "language_train"} else ("" if mode == "prepare_corpus" else "NvidiaTeslaT4"),
               "docker_image_pinning_type": "latest",
               "enable_internet": "true",
               "dataset_sources": datasets,
@@ -435,7 +443,7 @@ jobs:
           downloaded = api.kernels_output(
               kernel_id,
               path="kaggle-output",
-              file_pattern=r"(checkpoint_latest[.]pt|checkpoint_best_validation[.]pt|checkpoint_final[.]pt|test_report[.]json|metrics[.]jsonl|run_metadata[.]json|best_validation[.]json|evaluation_step_[0-9]+[.]json|data_contract[.]json|manifest[.]json|dataset_manifest[.]json|english_dataset_manifest[.]json|logic_dataset_manifest[.]json|dataset_sha256[.]json|dataset_snapshot[.]zip|english_dataset_snapshot[.]zip|logic_dataset_snapshot[.]zip|source_corpus_bytes[.]json|sources[.]csv|ATTRIBUTION[.]txt|import_report[.]json|BUILD_INFO[.]json|behavioral_probe[.]json|config_used[.]yaml|per_rule_curves[.](json|csv))$",
+              file_pattern=r"(checkpoint_latest[.]pt|checkpoint_best_validation[.]pt|checkpoint_final[.]pt|test_report[.]json|metrics[.]jsonl|run_metadata[.]json|best_validation[.]json|evaluation_step_[0-9]+[.]json|data_contract[.]json|manifest[.]json|dataset_manifest[.]json|english_dataset_manifest[.]json|logic_dataset_manifest[.]json|dataset_sha256[.]json|dataset_snapshot[.]zip|english_dataset_snapshot[.]zip|logic_dataset_snapshot[.]zip|nol_wikitext103_template[.]zip|source_corpus_bytes[.]json|sources[.]csv|ATTRIBUTION[.]txt|import_report[.]json|BUILD_INFO[.]json|behavioral_probe[.]json|config_used[.]yaml|per_rule_curves[.](json|csv))$",
               quiet=False,
           )
           print("Selected Kaggle evaluation output:", downloaded)
