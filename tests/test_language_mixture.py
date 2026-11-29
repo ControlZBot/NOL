@@ -25,3 +25,13 @@ def test_english_logic_mixture_is_exactly_nineteen_to_one():
     assert values.count("english") == 190
     assert values.count("logic") == 10
     assert len(mixed) == 200
+
+
+
+def test_mixture_uses_every_logic_example_even_when_logic_set_is_larger():
+    english = TinyDataset("english", 190)
+    logic = TinyDataset("logic", 20)
+    mixed = EnglishLogicMixture(english, logic, english_per_logic=19)
+    values = [mixed[index][0] for index in range(len(mixed))]
+    assert values.count("logic") == 20
+    assert values.count("english") == 380
