@@ -266,7 +266,8 @@ def build_dataset(input_dir, source_manifest, output_dir, *, stride=1024,
         "input_vocab_size": 257, "output_vocab_size": 256,
         "sequence_bytes": SEQUENCE_BYTES, "context_bytes": CONTEXT_BYTES,
         "stride_bytes": stride, "seed": seed,
-        "min_word_frequency": min_word_frequency,\n        "min_source_documents": min_source_documents,
+        "min_word_frequency": min_word_frequency,
+        "min_source_documents": min_source_documents,
         "lexicon_words": len(word_counts),
         "document_level_splits": {
             name: [doc["path"] for doc in rows] for name, rows in splits.items()
@@ -305,14 +306,16 @@ def main():
     parser.add_argument("--stride", type=int, default=1024)
     parser.add_argument("--max_samples_per_split", type=int, default=1_000_000)
     parser.add_argument("--min_word_frequency", type=int, default=1)
-    parser.add_argument("--min_document_bytes", type=int, default=2048)\n    parser.add_argument("--min_source_documents", type=int, default=30)
+    parser.add_argument("--min_document_bytes", type=int, default=2048)
+    parser.add_argument("--min_source_documents", type=int, default=30)
     parser.add_argument("--seed", type=int, default=1337)
     args = parser.parse_args()
     manifest = build_dataset(
         args.input_dir, args.source_manifest, args.output_dir,
         stride=args.stride, max_samples_per_split=args.max_samples_per_split,
         min_word_frequency=args.min_word_frequency,
-        min_document_bytes=args.min_document_bytes,\n        min_source_documents=args.min_source_documents, seed=args.seed,
+        min_document_bytes=args.min_document_bytes,
+        min_source_documents=args.min_source_documents, seed=args.seed,
     )
     print(json.dumps({
         "format": manifest["format"], "lexicon_words": manifest["lexicon_words"],
