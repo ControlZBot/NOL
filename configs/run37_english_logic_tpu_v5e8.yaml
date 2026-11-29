@@ -44,7 +44,7 @@ training:
 data:
   format: english_lexicon_plus_procedural_logic
   target_raw_corpus_bytes: 1073741824
-  minimum_raw_corpus_bytes: 268435456
+  minimum_raw_corpus_bytes: 1073741824
   stride_bytes: 512
   max_samples_per_split: 1000000
   min_word_frequency: 1
