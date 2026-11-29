@@ -23,7 +23,7 @@ on:
         type: string
         required: false
       confirm_full_training:
-        description: "Required acknowledgement before the 10,000-step target run"
+        description: "Required acknowledgement before long language or full-model training"
         type: boolean
         required: true
         default: false
@@ -415,12 +415,12 @@ jobs:
           STATUS="$(kaggle kernels status "$KERNEL_ID" 2>&1)"
           echo "Kaggle status before collection: $STATUS"
           if ! echo "$STATUS" | grep -Eiq 'complete'; then
-            echo "Refusing to collect partial outputs: the latest Kaggle run is not complete."
+            echo "refusing to collect partial outputs: the latest Kaggle run is not complete."
             exit 1
           fi
 
       - name: Download compact evaluation report only
-        if: always() && env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'tpu_train' && env.SELECTED_MODE != 'language_train' && env.SELECTED_MODE != 'tpu_train' && env.SELECTED_MODE != 'language_train'
+        if: always() && env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'tpu_train' && env.SELECTED_MODE != 'language_train'
         continue-on-error: true
         shell: bash
         run: |
@@ -442,7 +442,7 @@ jobs:
           PY
 
       - name: Upload experiment outputs
-        if: always() && env.SELECTED_MODE != 'train'
+        if: always() && env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'tpu_train' && env.SELECTED_MODE != 'language_train'
         uses: actions/upload-artifact@v4
         with:
           name: nol-kaggle-${{ github.run_id }}
