@@ -167,6 +167,9 @@ def test_builder_accepts_generic_book_source_items_without_wikipedia_fields(tmp_
     fields = [key for key in rows[0] if not key.startswith("article_")]
     fields += ["source_item_count", "source_item_titles", "source_item_urls", "source_item_hashes"]
     for row in rows:
+        for key in list(row):
+            if key.startswith("article_"):
+                row.pop(key)
         title = row["title"]
         digest = hashlib.sha256(title.casefold().strip().encode("utf-8")).hexdigest()
         row["source_item_count"] = "1"
