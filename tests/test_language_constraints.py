@@ -165,6 +165,7 @@ def test_builder_accepts_generic_book_source_items_without_wikipedia_fields(tmp_
     with source_manifest.open("r", encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
     fields = [key for key in rows[0] if not key.startswith("article_")]
+    fields += ["source_item_count", "source_item_titles", "source_item_urls", "source_item_hashes"]
     for row in rows:
         title = row["title"]
         digest = hashlib.sha256(title.casefold().strip().encode("utf-8")).hexdigest()
