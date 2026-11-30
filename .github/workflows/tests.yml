@@ -14,7 +14,6 @@ on:
       - research/procedural-full-vocabulary-constraints
       - research/negative-objective-diagnostics
       - research/tpu-v5e8-training
-      - research/language-training-rebuild
   pull_request:
     branches:
       - main
