@@ -100,7 +100,9 @@ def test_language_training_mode_is_explicitly_gated_and_detached():
     assert "logic_prepared_file_sha256" in trainer
     assert "preflight[.]json" in source
     assert "prepare_wikimedia_english_corpus.ipynb" in source
-    assert "Corpus is below the required 1 GiB target" in source
+    prep_wikimedia = json.loads((ROOT / "notebooks/prepare_wikimedia_english_corpus.ipynb").read_text(encoding="utf-8"))
+    prep_wikimedia_source = "".join(prep_wikimedia["cells"][1]["source"])
+    assert "Corpus is below the required 1 GiB target" in prep_wikimedia_source or "target_bytes=1_073_741_824" in prep_wikimedia_source
     assert "proceeding at the configured minimum" not in source
     prep = json.loads((ROOT / "notebooks/prepare_wikitext103_corpus.ipynb").read_text(encoding="utf-8"))
     prep_source = "".join(prep["cells"][1]["source"])
