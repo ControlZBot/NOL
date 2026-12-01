@@ -34,7 +34,7 @@ Three objective conditions; all other model, optimizer, clipping, data, batch, a
 | `negative_set_log_odds` | Penalize forbidden-vs-unmarked set log-odds | Current Run #35 baseline |
 | `log_probability_margin` | Apply a per-forbidden-class probability margin | Per-class alternative |
 
-Each condition is run with three independent initialization/training seeds: 1337, 2027, and 3037. The dataset itself remains fixed at seed 1337. Total: nine sequential runs, 6,000 optimizer updates each.
+Each condition is run with three independent initialization/training seeds: 1337, 2027, and 3037. The dataset itself remains fixed at seed 1337. Run one objective condition per Kaggle dispatch (three sequential seed runs per dispatch), then repeat for the other two conditions. The complete experiment is nine 6,000-step runs across three dispatches.
 
 The three objectives do not have numerically comparable raw loss scales or identical gradient geometry. Do not rank conditions by training loss. Compare behavioral metrics.
 
@@ -67,6 +67,7 @@ Three seeds are a small replication set, not enough for broad statistical claims
 ## Execution safeguards
 
 - The runner refuses datasets that do not match the Run #35 profile and exact split counts.
+- The Kaggle workflow pins the Run #35 config automatically and exposes one objective condition per dispatch.
 - It writes one immutable config per objective/seed and records config and dataset hashes.
 - Runs execute sequentially and stop on the first failure.
 - Accelerator execution requires the explicit `--confirm_experiment` flag; `--dry_run` performs input validation and prints the nine planned jobs without starting training.
