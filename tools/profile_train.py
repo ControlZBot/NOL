@@ -20,7 +20,7 @@ if str(ROOT) not in sys.path:
 
 from architecture.model import ModelConfig, NOLFieldNetwork
 from objectives.negative import masked_log_probability_margin_loss, masked_unlikelihood_loss
-from objectives.set_mass import indexed_negative_set_mass_loss
+from objectives.set_mass import indexed_negative_set_mass_loss, indexed_negative_set_log_odds_loss
 from training.amp import make_grad_scaler
 
 
@@ -36,6 +36,18 @@ def compute_profile_objective(logits, targets, mask, objective, output_vocab_siz
         )
     elif name == "negative_set_mass":
         stats = indexed_negative_set_mass_loss(
+            logits, targets, mask,
+            mass_budget=objective.get("mass_budget", 0.5 / output_vocab_size),
+        )
+        loss = stats.loss
+        diagnostics = {
+            "negative_count": int(mask.sum().item()),
+            "mean_negative_probability": stats.negative_mass.detach(),
+            "max_negative_probability": stats.max_negative_mass.detach(),
+            "active_fraction": stats.active_fraction,
+        }
+    elif name == "negative_set_log_odds":
+        stats = indexed_negative_set_log_odds_loss(
             logits, targets, mask,
             mass_budget=objective.get("mass_budget", 0.5 / output_vocab_size),
         )
