@@ -117,10 +117,12 @@ def test_wikimedia_shards_never_mix_preassigned_article_splits(tmp_path, monkeyp
     monkeypatch.setitem(sys.modules, "datasets", SimpleNamespace(load_dataset=lambda *a, **k: iter(rows)))
     report = import_wikimedia_english(
         tmp_path / "corpus", target_bytes=10000, shard_bytes=1024, min_article_bytes=64,
+        min_shards=1,
     )
     with (tmp_path / "corpus" / "sources.csv").open(encoding="utf-8", newline="") as handle:
         sources = list(csv.DictReader(handle))
     assert sources
+    assert {source["preassigned_split"] for source in sources} == {"train", "validation", "test"}
     for source in sources:
         assert source["preassigned_split"] in {"train", "validation", "test"}
         hashes = __import__("json").loads(source["source_item_hashes"])
