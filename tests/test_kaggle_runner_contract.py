@@ -60,12 +60,13 @@ def test_long_training_submission_is_detached_and_collect_mode_is_guarded():
 
     assert "          - collect" in workflow_text
     assert "KAGGLE_TIMEOUT=43200" in workflow_text
-    assert 'file_pattern=r"(test_report[.]json|metrics[.]jsonl|data_contract[.]json|best_validation[.]json|representation_probe[.]json|per_rule_curves[.](json|csv))$"' in workflow_text
+    assert "objective_matrix_results[.]zip" in workflow_text
+    assert "matrix_manifest[.]json" in workflow_text
     assert by_name["Wait for Kaggle completion"]["if"] == (
-        "env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'collect'"
+        "env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'objective_matrix' && env.SELECTED_MODE != 'collect'"
     )
     assert by_name["Download compact evaluation report only"]["if"] == (
-        "always() && env.SELECTED_MODE != 'train'"
+        "always() && env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'objective_matrix'"
     )
     assert by_name["Verify Kaggle run completed before collecting"]["if"] == (
         "env.SELECTED_MODE == 'collect'"
@@ -182,3 +183,30 @@ def test_procedural_experiment_configs_are_selectable_and_run34_default_is_prese
     assert "config_root = (PROJECT / 'configs').resolve()" in code
     assert "probe_procedural_representations.py" in code
     assert "export_per_rule_curves.py" in code
+
+
+
+def test_objective_matrix_mode_is_explicitly_approval_gated_and_pinned_to_run35():
+    workflow_text = (ROOT / ".github" / "workflows" / "kaggle-runner.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(workflow_text)
+    events = workflow.get("on", workflow.get(True))
+    inputs = events["workflow_dispatch"]["inputs"]
+    assert "objective_matrix" in inputs["mode"]["options"]
+    assert inputs["confirm_experiment"]["default"] is False
+    assert set(inputs["objective_condition"]["options"]) == {
+        "negative_set_mass", "negative_set_log_odds", "log_probability_margin"
+    }
+    assert "Objective matrix execution is approval-gated" in workflow_text
+    assert "INPUT_PROCEDURAL_CONFIG=\"configs/run35_state32_data_scale_gpu.yaml\"" in workflow_text
+
+    notebook = json.loads((ROOT / "notebooks" / "kaggle_train.ipynb").read_text(encoding="utf-8"))
+    code = "\\n".join(
+        "".join(cell.get("source", []))
+        for cell in notebook["cells"]
+        if cell.get("cell_type") == "code"
+    )
+    assert "OBJECTIVE_CONDITION = 'LOCAL_OBJECTIVE_CONDITION'" in code
+    assert "CONFIRM_EXPERIMENT = False" in code
+    assert "tools/run_procedural_objective_matrix.py" in code
+    assert "objective_matrix_results.zip" in code
+    assert "'--confirm_experiment'" in code
