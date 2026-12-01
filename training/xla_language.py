@@ -542,9 +542,6 @@ def _worker(index, config_path, english_dir, logic_dir, arithmetic_dir, resume_p
                 "transition_logic_test": evaluate_language_dataset(model, bounded_eval_subset(transition_test), eval_batch_size, device, objective),
                 "arithmetic_test": evaluate_language_dataset(model, bounded_eval_subset(arithmetic_test), eval_batch_size, device, objective),
                 "arithmetic_held_out": evaluate_language_dataset(model, bounded_eval_subset(arithmetic_held_out), eval_batch_size, device, objective),
-                "transition_logic_test": evaluate_language_dataset(model, bounded_eval_subset(transition_test), eval_batch_size, device, objective),
-                "arithmetic_test": evaluate_language_dataset(model, bounded_eval_subset(arithmetic_test), eval_batch_size, device, objective),
-                "arithmetic_held_out": evaluate_language_dataset(model, bounded_eval_subset(arithmetic_held_out), eval_batch_size, device, objective),
             }
             best_state = torch.load(
                 output_dir / "checkpoint_best_validation.pt",
@@ -557,6 +554,9 @@ def _worker(index, config_path, english_dir, logic_dir, arithmetic_dir, resume_p
                 "logic_validation": evaluate_language_dataset(model, bounded_eval_subset(logic_validation), eval_batch_size, device, objective),
                 "logic_test": evaluate_language_dataset(model, bounded_eval_subset(logic_test), eval_batch_size, device, objective),
                 "logic_held_out_rules": evaluate_language_dataset(model, bounded_eval_subset(logic_held_out), eval_batch_size, device, objective),
+                "transition_logic_test": evaluate_language_dataset(model, bounded_eval_subset(transition_test), eval_batch_size, device, objective),
+                "arithmetic_test": evaluate_language_dataset(model, bounded_eval_subset(arithmetic_test), eval_batch_size, device, objective),
+                "arithmetic_held_out": evaluate_language_dataset(model, bounded_eval_subset(arithmetic_held_out), eval_batch_size, device, objective),
             }
             report = {
                 "status": "completed", "stop_reason": stop_reason,
