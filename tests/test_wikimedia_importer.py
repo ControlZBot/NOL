@@ -116,7 +116,7 @@ def test_wikimedia_shards_never_mix_preassigned_article_splits(tmp_path, monkeyp
     ]
     monkeypatch.setitem(sys.modules, "datasets", SimpleNamespace(load_dataset=lambda *a, **k: iter(rows)))
     report = import_wikimedia_english(
-        tmp_path / "corpus", target_bytes=1, shard_bytes=1024, min_article_bytes=64,
+        tmp_path / "corpus", target_bytes=10000, shard_bytes=1024, min_article_bytes=64,
     )
     with (tmp_path / "corpus" / "sources.csv").open(encoding="utf-8", newline="") as handle:
         sources = list(csv.DictReader(handle))
