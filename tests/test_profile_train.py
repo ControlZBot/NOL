@@ -8,6 +8,7 @@ from tools.profile_train import compute_profile_objective
     {"name": "log_probability_margin", "margin": 0.01},
     {"name": "unlikelihood"},
     {"name": "negative_set_mass", "mass_budget": 0.05},
+    {"name": "negative_set_log_odds", "mass_budget": 0.05},
 ])
 def test_profile_objective_dispatch_matches_supported_training_objectives(objective):
     logits = torch.randn(2, 5, 7, requires_grad=True)
