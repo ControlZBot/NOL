@@ -27,7 +27,7 @@ on:
         required: true
         default: false
       confirm_experiment:
-        description: "Explicit approval for the nine-run negative-only objective experiment"
+        description: "Explicit approval for the three-seed negative-only objective experiment"
         type: boolean
         required: true
         default: false
@@ -44,7 +44,7 @@ on:
         description: "Branch to check out for the experiment source (manual runs default to the diagnostics branch)"
         type: string
         required: false
-        default: research/negative-objective-diagnostics
+        default: research/negative-constraint-objective-matrix
       procedural_config:
         description: "Config for a bounded procedural diagnostic; only used when mode=procedural"
         type: choice
@@ -236,6 +236,10 @@ jobs:
         run: |
           set -euo pipefail
           MODE="$REQUESTED_MODE"
+          if [[ "$MODE" == "objective_matrix" ]]; then
+            INPUT_PROCEDURAL_CONFIG="configs/run35_state32_data_scale_gpu.yaml"
+            export INPUT_PROCEDURAL_CONFIG
+          fi
           if [[ "$MODE" == "auto" ]]; then
             if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then MODE="procedural"
             elif [[ -n "$RESEARCH_DATASET_ID" ]]; then MODE="smoke"
