@@ -31,7 +31,7 @@ def test_profile_rejects_unknown_objective():
 
 
 def test_log_odds_profile_matches_procedural_training_objective():
-    from objectives.set_mass import indexed_negative_set_log_odds_loss
+    from objectives.set_mass import sparse_negative_set_log_odds_loss
 
     torch.manual_seed(81)
     logits = torch.randn(2, 5, 7, requires_grad=True)
@@ -45,8 +45,8 @@ def test_log_odds_profile_matches_procedural_training_objective():
     profile_loss, diagnostics = compute_profile_objective(
         logits, targets, mask, objective, 7
     )
-    training_stats = indexed_negative_set_log_odds_loss(
-        logits, targets, mask, mass_budget=0.05
+    training_stats = sparse_negative_set_log_odds_loss(
+        logits, targets.unsqueeze(-1), mask.unsqueeze(-1), mass_budget=0.05
     )
 
     assert torch.allclose(profile_loss, training_stats.loss)
