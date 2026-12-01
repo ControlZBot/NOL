@@ -21,8 +21,8 @@ from architecture.model import ModelConfig, NOLFieldNetwork
 from objectives.procedural import compute_procedural_objective
 from training.gradient_clipping import clip_gradients_
 from training.language import (
-    EnglishNegativeDataset, PaddedProceduralDataset,
-    EnglishLogicMixture, evaluate_language_dataset,
+    EnglishNegativeDataset, PaddedProceduralDataset, PaddedArithmeticDataset,
+    BalancedLogicDataset, EnglishLogicMixture, evaluate_language_dataset,
 )
 from training.procedural import _build_procedural_optimizer, _scheduled_learning_rate
 
@@ -140,7 +140,7 @@ def _checkpoint(path, model, optimizer, step, epoch, batch_offset,
     xm.rendezvous(f"nol-language-checkpoint-after-{step}")
 
 
-def _worker(index, config_path, english_dir, logic_dir, resume_path):
+def _worker(index, config_path, english_dir, logic_dir, arithmetic_dir, resume_path):
     xm = importlib.import_module("torch_xla.core.xla_model")
     xr = importlib.import_module("torch_xla.runtime")
 
@@ -171,10 +171,18 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
     english_train = EnglishNegativeDataset(english_dir, "train", validate_metadata=(rank == 0))
     english_validation = EnglishNegativeDataset(english_dir, "validation", validate_metadata=(rank == 0))
     english_test = EnglishNegativeDataset(english_dir, "test", validate_metadata=(rank == 0))
-    logic_train = PaddedProceduralDataset(logic_dir, "train", model_config.max_seq_len)
-    logic_validation = PaddedProceduralDataset(logic_dir, "validation", model_config.max_seq_len)
-    logic_test = PaddedProceduralDataset(logic_dir, "test", model_config.max_seq_len)
-    logic_held_out = PaddedProceduralDataset(logic_dir, "held_out_test", model_config.max_seq_len)
+    transition_train = PaddedProceduralDataset(logic_dir, "train", model_config.max_seq_len)
+    transition_validation = PaddedProceduralDataset(logic_dir, "validation", model_config.max_seq_len)
+    transition_test = PaddedProceduralDataset(logic_dir, "test", model_config.max_seq_len)
+    transition_held_out = PaddedProceduralDataset(logic_dir, "held_out_test", model_config.max_seq_len)
+    arithmetic_train = PaddedArithmeticDataset(arithmetic_dir, "train", model_config.max_seq_len)
+    arithmetic_validation = PaddedArithmeticDataset(arithmetic_dir, "validation", model_config.max_seq_len)
+    arithmetic_test = PaddedArithmeticDataset(arithmetic_dir, "test", model_config.max_seq_len)
+    arithmetic_held_out = PaddedArithmeticDataset(arithmetic_dir, "held_out_test", model_config.max_seq_len)
+    logic_train = BalancedLogicDataset((transition_train, arithmetic_train))
+    logic_validation = BalancedLogicDataset((transition_validation, arithmetic_validation))
+    logic_test = BalancedLogicDataset((transition_test, arithmetic_test))
+    logic_held_out = BalancedLogicDataset((transition_held_out, arithmetic_held_out))
 
     mixture_ratio = int(config.get("data", {}).get("english_per_logic", 19))
     train_data = EnglishLogicMixture(english_train, logic_train, mixture_ratio)
@@ -204,13 +212,17 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
 
     english_manifest = Path(english_dir) / "manifest.json"
     logic_manifest = Path(logic_dir) / "manifest.json"
+    arithmetic_manifest = Path(arithmetic_dir) / "manifest.json"
     english_manifest_data = json.loads(english_manifest.read_text(encoding="utf-8"))
     logic_manifest_data = json.loads(logic_manifest.read_text(encoding="utf-8"))
+    arithmetic_manifest_data = json.loads(arithmetic_manifest.read_text(encoding="utf-8"))
     contract = {
         "english_manifest_sha256": hashlib.sha256(english_manifest.read_bytes()).hexdigest(),
         "english_prepared_file_sha256": english_manifest_data.get("prepared_file_sha256", {}),
         "logic_manifest_sha256": hashlib.sha256(logic_manifest.read_bytes()).hexdigest(),
         "logic_prepared_file_sha256": logic_manifest_data.get("prepared_file_sha256", {}),
+        "arithmetic_manifest_sha256": hashlib.sha256(arithmetic_manifest.read_bytes()).hexdigest(),
+        "arithmetic_prepared_file_sha256": arithmetic_manifest_data.get("prepared_file_sha256", {}),
         # Bind resume to the entire effective config, not a hand-picked subset.
         "full_config": config,
         "world_size": world_size,
@@ -527,6 +539,12 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
                 "logic_validation": evaluate_language_dataset(model, bounded_eval_subset(logic_validation), eval_batch_size, device, objective),
                 "logic_test": evaluate_language_dataset(model, bounded_eval_subset(logic_test), eval_batch_size, device, objective),
                 "logic_held_out_rules": evaluate_language_dataset(model, bounded_eval_subset(logic_held_out), eval_batch_size, device, objective),
+                "transition_logic_test": evaluate_language_dataset(model, bounded_eval_subset(transition_test), eval_batch_size, device, objective),
+                "arithmetic_test": evaluate_language_dataset(model, bounded_eval_subset(arithmetic_test), eval_batch_size, device, objective),
+                "arithmetic_held_out": evaluate_language_dataset(model, bounded_eval_subset(arithmetic_held_out), eval_batch_size, device, objective),
+                "transition_logic_test": evaluate_language_dataset(model, bounded_eval_subset(transition_test), eval_batch_size, device, objective),
+                "arithmetic_test": evaluate_language_dataset(model, bounded_eval_subset(arithmetic_test), eval_batch_size, device, objective),
+                "arithmetic_held_out": evaluate_language_dataset(model, bounded_eval_subset(arithmetic_held_out), eval_batch_size, device, objective),
             }
             best_state = torch.load(
                 output_dir / "checkpoint_best_validation.pt",
@@ -548,6 +566,8 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
                 "precision": precision, "objective": objective,
                 "english_train_examples": len(english_train),
                 "logic_train_examples": len(logic_train),
+                "transition_train_examples": len(transition_train),
+                "arithmetic_train_examples": len(arithmetic_train),
                 "mixture_train_examples_per_epoch": len(train_data),
                 "global_batch_size": batch_size * accumulation * world_size,
                 "nominal_example_presentations": step * batch_size * accumulation * world_size,
@@ -562,7 +582,8 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
                 "preflight": preflight_report,
                 "limitations": [
                     "English objective constrains lexicon spelling and word boundaries, not complete syntax or semantics",
-                    "logic objective is local next-transition legality, not multi-step reasoning",
+                    "transition logic objective is local next-transition legality, not multi-step reasoning",
+                    "arithmetic/comparison objective constrains only the first output byte, not full multi-digit answer generation",
                     "negative-only loss does not directly teach probability preferences among permitted continuations",
                 ],
             }
@@ -578,12 +599,12 @@ def _worker(index, config_path, english_dir, logic_dir, resume_path):
         xm.rendezvous("nol-language-worker-finished")
 
 
-def train_tpu_language(config_path, english_dir, logic_dir, resume=None):
+def train_tpu_language(config_path, english_dir, logic_dir, arithmetic_dir, resume=None):
     # Do not initialize/query the XLA runtime in the parent process. Each
     # spawned worker validates the TPU runtime after it owns its device.
     xmp = importlib.import_module("torch_xla.distributed.xla_multiprocessing")
     xmp.spawn(
-        _worker, args=(str(config_path), str(english_dir), str(logic_dir), resume),
+        _worker, args=(str(config_path), str(english_dir), str(logic_dir), str(arithmetic_dir), resume),
         nprocs=None, start_method="spawn",
     )
 
@@ -593,9 +614,10 @@ def main():
     parser.add_argument("--config", required=True)
     parser.add_argument("--english_dir", required=True)
     parser.add_argument("--logic_dir", required=True)
+    parser.add_argument("--arithmetic_dir", required=True)
     parser.add_argument("--resume", default=None)
     args = parser.parse_args()
-    train_tpu_language(args.config, args.english_dir, args.logic_dir, args.resume)
+    train_tpu_language(args.config, args.english_dir, args.logic_dir, args.arithmetic_dir, args.resume)
 
 
 if __name__ == "__main__":
