@@ -74,26 +74,34 @@ def import_wikimedia_english(output_dir: str | Path, *, target_bytes: int = 1_07
     raw_dir.mkdir(parents=True, exist_ok=True)
     source_rows, attribution_rows = [], []
     seen_titles, seen_content = set(), set()
-    shard_payloads, shard_titles, shard_urls, shard_hashes = [], [], [], []
-    shard_bytes_written = 0
+    shard_state = {
+        name: {"payloads": [], "titles": [], "urls": [], "hashes": [], "bytes": 0, "index": 0}
+        for name in ("train", "validation", "test")
+    }
     total_bytes = 0
     articles_seen = 0
 
-    def flush_shard():
-        nonlocal shard_payloads, shard_titles, shard_urls, shard_hashes, shard_bytes_written
-        if not shard_payloads:
+    def article_split(identity_hash: str) -> str:
+        # Assign each article independently of shard order and packaging.
+        bucket = int(identity_hash[:8], 16) % 10
+        return "train" if bucket < 8 else ("validation" if bucket == 8 else "test")
+
+    def flush_shard(split_name: str):
+        state = shard_state[split_name]
+        if not state["payloads"]:
             return
-        index = len(source_rows)
-        filename = f"wikipedia_{index:04d}.txt"
-        (raw_dir / filename).write_bytes(b"".join(shard_payloads))
+        index = state["index"]
+        filename = f"wikipedia_{split_name}_{index:04d}.txt"
+        (raw_dir / filename).write_bytes(b"".join(state["payloads"]))
         source_rows.append({
             "relative_path": filename,
             "dataset_revision": REVISION,
-            "source_item_count": len(shard_titles),
-            "source_item_titles": json.dumps(shard_titles, ensure_ascii=False, separators=(",", ":")),
-            "source_item_urls": json.dumps(shard_urls, separators=(",", ":")),
-            "source_item_hashes": json.dumps(shard_hashes, separators=(",", ":")),
-            "title": f"Wikimedia Wikipedia English shard {index:04d}",
+            "preassigned_split": split_name,
+            "source_item_count": len(state["titles"]),
+            "source_item_titles": json.dumps(state["titles"], ensure_ascii=False, separators=(",", ":")),
+            "source_item_urls": json.dumps(state["urls"], separators=(",", ":")),
+            "source_item_hashes": json.dumps(state["hashes"], separators=(",", ":")),
+            "title": f"Wikimedia Wikipedia {split_name} shard {index:04d}",
             "source_url": DATASET_URL,
             "accessed_on": date.today().isoformat(),
             "rights_status": "not_reviewed",
@@ -104,8 +112,9 @@ def import_wikimedia_english(output_dir: str | Path, *, target_bytes: int = 1_07
             "jurisdiction_reviewed": "",
             "rights_evidence": "",
         })
-        shard_payloads, shard_titles, shard_urls, shard_hashes = [], [], [], []
-        shard_bytes_written = 0
+        state["payloads"], state["titles"], state["urls"], state["hashes"] = [], [], [], []
+        state["bytes"] = 0
+        state["index"] += 1
 
     for row in dataset:
         articles_seen += 1
@@ -121,21 +130,25 @@ def import_wikimedia_english(output_dir: str | Path, *, target_bytes: int = 1_07
             continue
         seen_titles.add(digest)
         seen_content.add(content_digest)
-        shard_payloads.append(payload)
-        shard_titles.append(title)
-        shard_urls.append(url)
-        shard_hashes.append(digest)
-        shard_bytes_written += len(payload)
+        split_name = article_split(digest)
+        state = shard_state[split_name]
+        state["payloads"].append(payload)
+        state["titles"].append(title)
+        state["urls"].append(url)
+        state["hashes"].append(digest)
+        state["bytes"] += len(payload)
         total_bytes += len(payload)
         attribution_rows.append({
             "article_title": title, "article_url": url,
             "article_title_sha256": digest, "dataset_revision": REVISION,
+            "assigned_split": split_name,
         })
-        if shard_bytes_written >= shard_bytes:
-            flush_shard()
+        if state["bytes"] >= shard_bytes:
+            flush_shard(split_name)
         if total_bytes >= target_bytes:
             break
-    flush_shard()
+    for split_name in ("train", "validation", "test"):
+        flush_shard(split_name)
     if total_bytes < target_bytes:
         raise RuntimeError(
             f"stream ended at {total_bytes:,} bytes, below requested {target_bytes:,}-byte target"
