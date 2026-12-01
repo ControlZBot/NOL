@@ -44,19 +44,16 @@ def per_class_negative_hinge_loss(
     per_class = F.relu(log_probs - math.log(per_class_budget))
     per_position_sum = (per_class * selected).sum(dim=-1)
     per_position = per_position_sum / counts.clamp_min(1)
-    if valid.any():
-        vals = per_position[valid]
-        if reduction == "mean":
-            loss = vals.mean()
-        elif reduction == "sum":
-            loss = vals.sum()
-        else:
-            loss = per_position
-        probs = log_probs.exp()
-        mass = (probs * selected).sum(dim=-1)[valid].mean()
-        active = ((per_class * selected).sum(dim=-1)[valid] > 0).float().mean()
+    valid_count = valid.sum().clamp_min(1)
+    if reduction == "mean":
+        loss = (per_position * valid).sum() / valid_count
+    elif reduction == "sum":
+        loss = (per_position * valid).sum()
     else:
-        loss = logits.sum() * 0.0
-        mass = torch.zeros((), device=logits.device)
-        active = torch.zeros((), device=logits.device)
+        loss = per_position
+    probs = log_probs.exp()
+    mass_per_position = (probs * selected).sum(dim=-1)
+    mass = (mass_per_position * valid).sum() / valid_count
+    active_per_position = (per_position_sum > 0) & valid
+    active = active_per_position.float().sum() / valid_count
     return PerClassStats(loss, mass, active, valid.sum())

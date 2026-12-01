@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 REQUIRED_FIELDS = {
     "relative_path", "title", "source_url", "accessed_on",
-    "rights_status", "review_notes", "reviewed_by_role",
+    "rights_status", "license_name", "review_notes", "reviewed_by_role",
     "reviewed_on", "jurisdiction_reviewed", "rights_evidence",
 }
 ALLOWED_RIGHTS_STATUSES = {
@@ -53,6 +53,15 @@ def load_source_manifest(path):
                 date.fromisoformat(str(row[date_field]).strip())
             except ValueError as exc:
                 raise ValueError(f"{date_field} must be YYYY-MM-DD in row {index}") from exc
+        license_name = str(row["license_name"]).strip()
+        if not license_name:
+            raise ValueError(f"license_name must identify the exact license in row {index}")
+        review_notes = str(row["review_notes"]).strip()
+        if len(review_notes) < 20:
+            raise ValueError(f"review_notes must document the actual review in row {index}")
+        evidence = str(row["rights_evidence"]).strip()
+        if not any(token in evidence.lower() for token in ("http://", "https://")):
+            raise ValueError(f"rights_evidence must link to the reviewed license/source terms in row {index}")
         status = str(row["rights_status"]).strip()
         if status not in ALLOWED_RIGHTS_STATUSES:
             raise ValueError(

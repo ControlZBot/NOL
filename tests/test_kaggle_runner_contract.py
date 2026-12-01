@@ -50,6 +50,8 @@ def test_full_target_run_requires_explicit_confirmation():
     workflow_text = (ROOT / ".github" / "workflows" / "kaggle-runner.yml").read_text(encoding="utf-8")
     assert "confirm_full_training" in workflow_text
     assert 'CONFIRM_FULL_TRAINING" == "true"' in workflow_text
+    assert 'TPU training is approval-gated; set confirm_full_training=true.' in workflow_text
+    assert 'language_train requires research_dataset_id' in workflow_text
     assert 'MODE="profile"' in workflow_text
 
 def test_long_training_submission_is_detached_and_collect_mode_is_guarded():
@@ -60,12 +62,17 @@ def test_long_training_submission_is_detached_and_collect_mode_is_guarded():
 
     assert "          - collect" in workflow_text
     assert "KAGGLE_TIMEOUT=43200" in workflow_text
-    assert 'file_pattern=r"(test_report[.]json|metrics[.]jsonl|data_contract[.]json|best_validation[.]json|representation_probe[.]json|per_rule_curves[.](json|csv))$"' in workflow_text
+    assert "checkpoint_final[.]pt" in workflow_text
+    assert "english_dataset_snapshot[.]zip" in workflow_text
+    assert "logic_dataset_snapshot[.]zip" in workflow_text
+    assert "arithmetic_dataset_snapshot[.]zip" in workflow_text
+    assert "arithmetic_dataset_manifest[.]json" in workflow_text
+    assert "source_corpus_bytes[.]json" in workflow_text
     assert by_name["Wait for Kaggle completion"]["if"] == (
-        "env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'collect'"
+        "env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'tpu_train' && env.SELECTED_MODE != 'language_train' && env.SELECTED_MODE != 'collect'"
     )
     assert by_name["Download compact evaluation report only"]["if"] == (
-        "always() && env.SELECTED_MODE != 'train'"
+        "always() && env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'tpu_train' && env.SELECTED_MODE != 'language_train'"
     )
     assert by_name["Verify Kaggle run completed before collecting"]["if"] == (
         "env.SELECTED_MODE == 'collect'"
@@ -182,3 +189,18 @@ def test_procedural_experiment_configs_are_selectable_and_run34_default_is_prese
     assert "config_root = (PROJECT / 'configs').resolve()" in code
     assert "probe_procedural_representations.py" in code
     assert "export_per_rule_curves.py" in code
+
+
+
+def test_language_tpu_notebook_preserves_all_three_dataset_snapshots():
+    notebook = json.loads(
+        (ROOT / "notebooks" / "kaggle_english_logic_tpu_v5e8.ipynb").read_text(encoding="utf-8")
+    )
+    code = "\\n".join(
+        "".join(cell.get("source", []))
+        for cell in notebook["cells"]
+        if cell.get("cell_type") == "code"
+    )
+    assert "arithmetic_dataset_manifest.json" in code
+    assert "for root in (ENGLISH_DIR, LOGIC_DIR, ARITHMETIC_DIR):" in code
+    assert "arithmetic_dataset_snapshot" in code

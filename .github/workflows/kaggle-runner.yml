@@ -15,13 +15,16 @@ on:
           - procedural
           - contextual
           - train
+          - tpu_train
+          - language_train
+          - prepare_corpus
           - collect
       research_dataset_id:
         description: "Optional Kaggle dataset ID containing the reviewed NOL corpus (owner/slug)"
         type: string
         required: false
       confirm_full_training:
-        description: "Required acknowledgement before the 10,000-step target run"
+        description: "Required acknowledgement before long language or full-model training"
         type: boolean
         required: true
         default: false
@@ -29,7 +32,7 @@ on:
         description: "Branch to check out for the experiment source (manual runs default to the diagnostics branch)"
         type: string
         required: false
-        default: research/negative-objective-diagnostics
+        default: research/language-training-rebuild
       procedural_config:
         description: "Config for a bounded procedural diagnostic; only used when mode=procedural"
         type: choice
@@ -67,8 +70,10 @@ on:
       - research/unified-nol-ecosystem-v0.16
       - research/current-source-audit
       - research/procedural-full-vocabulary-constraints
+      - research/tpu-v5e8-training
     paths:
       - "notebooks/kaggle_train.ipynb"
+      - "notebooks/kaggle_tpu_v5e8.ipynb"
       - "configs/**"
       - "data/**"
       - "training/**"
@@ -249,6 +254,21 @@ jobs:
               # The GitHub job submits and exits; collection is a separate dispatch.
               KAGGLE_TIMEOUT=43200
               ;;
+            tpu_train)
+              [[ "$CONFIRM_FULL_TRAINING" == "true" ]] || { echo "TPU training is approval-gated; set confirm_full_training=true."; exit 1; }
+              # Conservative 8h30m Kaggle session budget; reserve time for checkpoint/export.
+              KAGGLE_TIMEOUT=30600
+              ;;
+            language_train)
+              [[ -n "$RESEARCH_DATASET_ID" ]] || { echo "language_train requires research_dataset_id containing reviewed raw_text/ and sources.csv."; exit 1; }
+              [[ "$CONFIRM_FULL_TRAINING" == "true" ]] || { echo "Language training is approval-gated; set confirm_full_training=true."; exit 1; }
+              KAGGLE_TIMEOUT=30600
+              ;;
+            prepare_corpus)
+              # CPU-only source acquisition and shard preparation; no TPU reservation.
+              # Keep the Kaggle timeout plus the poll allowance within the 5h Actions job limit.
+              KAGGLE_TIMEOUT=10800
+              ;;
             collect)
               echo "SELECTED_MODE=collect" >> "$GITHUB_ENV"
               echo "KAGGLE_TIMEOUT=0" >> "$GITHUB_ENV"
@@ -264,10 +284,23 @@ jobs:
           export SELECTED_MODE="$MODE"
           export KAGGLE_TIMEOUT="$KAGGLE_TIMEOUT"
           mkdir -p kaggle-kernel
-          cp notebooks/kaggle_train.ipynb kaggle-kernel/kaggle_train.ipynb
+          if [[ "$MODE" == "prepare_corpus" ]]; then
+            cp notebooks/prepare_wikimedia_english_corpus.ipynb kaggle-kernel/prepare_wikimedia_english_corpus.ipynb
+            NOTEBOOK_FILE="prepare_wikimedia_english_corpus.ipynb"
+          elif [[ "$MODE" == "language_train" ]]; then
+            cp notebooks/kaggle_english_logic_tpu_v5e8.ipynb kaggle-kernel/kaggle_english_logic_tpu_v5e8.ipynb
+            NOTEBOOK_FILE="kaggle_english_logic_tpu_v5e8.ipynb"
+          elif [[ "$MODE" == "tpu_train" ]]; then
+            cp notebooks/kaggle_tpu_v5e8.ipynb kaggle-kernel/kaggle_tpu_v5e8.ipynb
+            NOTEBOOK_FILE="kaggle_tpu_v5e8.ipynb"
+          else
+            cp notebooks/kaggle_train.ipynb kaggle-kernel/kaggle_train.ipynb
+            NOTEBOOK_FILE="kaggle_train.ipynb"
+          fi
+          export NOTEBOOK_FILE
           python - <<'PY'
           import json, os
-          path = "kaggle-kernel/kaggle_train.ipynb"
+          path = "kaggle-kernel/" + os.environ["NOTEBOOK_FILE"]
           with open(path, encoding="utf-8") as f:
               notebook = json.load(f)
           mode = os.environ["SELECTED_MODE"]
@@ -306,37 +339,43 @@ jobs:
                   joined = joined.replace("RUN_MODE = 'profile'", f"RUN_MODE = '{notebook_mode}'", 1)
                   found_mode = True
               cell["source"] = joined.splitlines(keepends=True)
-          if not found_mode:
+          if mode not in {"tpu_train", "language_train", "prepare_corpus"} and not found_mode:
               raise RuntimeError("Could not locate RUN_MODE selector in Kaggle notebook.")
-          if not found_source_sha:
+          if mode != "prepare_corpus" and not found_source_sha:
               raise RuntimeError("Could not locate expected source SHA placeholder in Kaggle notebook.")
-          if not found_procedural_config:
+          if mode not in {"tpu_train", "language_train", "prepare_corpus"} and not found_procedural_config:
               raise RuntimeError("Could not locate procedural config placeholder in Kaggle notebook.")
-          if not found_contextual_config:
+          if mode not in {"tpu_train", "language_train", "prepare_corpus"} and not found_contextual_config:
               raise RuntimeError("Could not locate contextual config placeholder in Kaggle notebook.")
           with open(path, "w", encoding="utf-8") as f:
               json.dump(notebook, f, indent=1)
           username = os.environ["KAGGLE_USERNAME"].lower()
           datasets = [os.environ["NOL_SOURCE_DATASET_ID"]]
           research = os.environ.get("RESEARCH_DATASET_ID", "").strip()
-          if mode in {"smoke", "train"}:
+          if mode in {"smoke", "train", "language_train"}:
               if "/" not in research:
                   raise RuntimeError("research_dataset_id must use owner/slug format.")
               datasets.append(research)
           metadata = {
               "id": f"{username}/nol-100-runner",
               "title": "NOL-100 Runner",
-              "code_file": "kaggle_train.ipynb",
+              "code_file": os.environ["NOTEBOOK_FILE"],
               "language": "python",
               "kernel_type": "notebook",
               "is_private": "true",
-              "enable_gpu": "true",
+              "enable_gpu": "false" if mode in {"tpu_train", "language_train", "prepare_corpus"} else "true",
+              "enable_tpu": "true" if mode in {"tpu_train", "language_train"} else "false",
+              "docker_image_pinning_type": "latest",
               "enable_internet": "true",
               "dataset_sources": datasets,
               "competition_sources": [],
               "kernel_sources": [],
               "model_sources": []
           }
+          if mode in {"tpu_train", "language_train"}:
+              metadata["machine_shape"] = "TpuV5E8"
+          elif mode != "prepare_corpus":
+              metadata["machine_shape"] = "NvidiaTeslaT4"
           with open("kaggle-kernel/kernel-metadata.json", "w", encoding="utf-8") as f:
               json.dump(metadata, f, indent=2)
           PY
@@ -351,10 +390,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          kaggle kernels push -p kaggle-kernel --timeout "$KAGGLE_TIMEOUT"
+          if [[ "$SELECTED_MODE" == "tpu_train" || "$SELECTED_MODE" == "language_train" ]]; then
+            kaggle kernels push -p kaggle-kernel --timeout "$KAGGLE_TIMEOUT" --accelerator TpuV5E8
+          else
+            kaggle kernels push -p kaggle-kernel --timeout "$KAGGLE_TIMEOUT"
+          fi
 
       - name: Wait for Kaggle completion
-        if: env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'collect'
+        if: env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'tpu_train' && env.SELECTED_MODE != 'language_train' && env.SELECTED_MODE != 'collect'
         shell: bash
         run: |
           set -euo pipefail
@@ -384,12 +427,12 @@ jobs:
           STATUS="$(kaggle kernels status "$KERNEL_ID" 2>&1)"
           echo "Kaggle status before collection: $STATUS"
           if ! echo "$STATUS" | grep -Eiq 'complete'; then
-            echo "The latest Kaggle run is not complete; refusing to collect partial outputs."
+            echo "refusing to collect partial outputs: the latest Kaggle run is not complete."
             exit 1
           fi
 
       - name: Download compact evaluation report only
-        if: always() && env.SELECTED_MODE != 'train'
+        if: always() && env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'tpu_train' && env.SELECTED_MODE != 'language_train'
         continue-on-error: true
         shell: bash
         run: |
@@ -404,14 +447,14 @@ jobs:
           downloaded = api.kernels_output(
               kernel_id,
               path="kaggle-output",
-              file_pattern=r"(test_report[.]json|metrics[.]jsonl|data_contract[.]json|best_validation[.]json|representation_probe[.]json|per_rule_curves[.](json|csv))$",
+              file_pattern=r"(checkpoint_latest[.]pt|checkpoint_best_validation[.]pt|checkpoint_final[.]pt|preflight[.]json|test_report[.]json|metrics[.]jsonl|run_metadata[.]json|best_validation[.]json|evaluation_step_[0-9]+[.]json|data_contract[.]json|manifest[.]json|dataset_manifest[.]json|english_dataset_manifest[.]json|logic_dataset_manifest[.]json|dataset_sha256[.]json|dataset_snapshot[.]zip|english_dataset_snapshot[.]zip|logic_dataset_snapshot[.]zip|arithmetic_dataset_snapshot[.]zip|arithmetic_dataset_manifest[.]json|nol_wikimedia_english_corpus[.]zip|nol_wikitext103_template[.]zip|source_corpus_bytes[.]json|sources[.]csv|article_attribution[.]csv|source_attribution[.]csv|ATTRIBUTION[.]txt|import_report[.]json|BUILD_INFO[.]json|behavioral_probe[.]json|config_used[.]yaml|per_rule_curves[.](json|csv))$",
               quiet=False,
           )
           print("Selected Kaggle evaluation output:", downloaded)
           PY
 
       - name: Upload experiment outputs
-        if: always() && env.SELECTED_MODE != 'train'
+        if: always() && env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'tpu_train' && env.SELECTED_MODE != 'language_train'
         uses: actions/upload-artifact@v4
         with:
           name: nol-kaggle-${{ github.run_id }}

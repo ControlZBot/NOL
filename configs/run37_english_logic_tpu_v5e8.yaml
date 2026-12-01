@@ -1,0 +1,58 @@
+seed: 1337
+objective:
+  name: negative_set_log_odds
+  mass_budget: 0.01
+model:
+  vocab_size: 257
+  output_vocab_size: 256
+  dim: 768
+  n_layers: 14
+  ffn_mult: 2
+  max_seq_len: 1024
+  local_kernels: [3, 9, 27]
+  memory_eps: 1.0e-5
+  dropout: 0.05
+  tie_embeddings: true
+  checkpoint_layers: true
+  use_local_field: true
+  use_prefix_memory: true
+  use_inhibitory_stream: true
+  use_unified_constraint_field: true
+optimizer:
+  lr: 0.00002
+  betas: [0.9, 0.95]
+  eps: 1.0e-8
+  weight_decay: 0.001
+training:
+  batch_size: 1
+  eval_batch_size: 16
+  eval_sample_limit: 2048
+  grad_accum: 1
+  warmup_steps: 2000
+  lr_schedule: cosine
+  min_lr_ratio: 0.15
+  max_steps: 1000000
+  wallclock_seconds: 27000
+  save_every: 5000
+  eval_every: 10000
+  grad_clip: 0.01
+  gradient_clip_mode: adaptive
+  gradient_clip_eps: 1.0e-3
+  gradient_clip_skip_1d: true
+  precision: bf16
+  output_dir: /kaggle/working/nol_english_logic
+data:
+  format: english_lexicon_plus_transition_and_arithmetic_logic
+  source_profile: wikimedia_wikipedia_20231101_en
+  source_revision: ad5752b5e625abfcdeefe5ae0ad2c3721c4b2619
+  target_raw_corpus_bytes: 1073741824
+  minimum_raw_corpus_bytes: 1073741824
+  stride_bytes: 512
+  max_samples_per_split: 1000000
+  min_word_frequency: 1
+  min_document_bytes: 2048
+  min_source_documents: 30
+  english_per_logic: 19
+  logic_state_count: 32
+  logic_per_rule: 96
+  logic_train_per_rule: 256
