@@ -22,7 +22,7 @@ Use the existing Run #35 dataset without regeneration or edits:
 - Every byte outside the oracle-verified shortest-path next-state set is explicitly marked negative.
 - No positive answer, solution path, or correct next-state target is present in the optimizer's training arrays. Evaluator files remain separate.
 
-The runner verifies the dataset profile and exact split sizes before creating any jobs. The dataset manifest SHA-256 is recorded in the experiment manifest.
+The runner verifies the dataset profile and exact split sizes before creating any jobs. The dataset manifest SHA-256 is recorded in the experiment manifest. After collecting and extracting all three result archives into one directory, use `tools/summarize_procedural_objective_matrix.py --root <directory>` to generate per-seed rows and mean/sample-standard-deviation summaries.
 
 ## Conditions
 
