@@ -113,6 +113,16 @@ def load_documents(input_dir: Path, manifest_path: Path, min_bytes: int, min_sou
 
 
 def split_documents(documents, seed: int):
+    preassigned = [doc.get("provenance", {}).get("preassigned_split", "").strip() for doc in documents]
+    if any(preassigned):
+        if not all(value in {"train", "validation", "test"} for value in preassigned):
+            raise ValueError("preassigned source splits must be present and valid for every document")
+        grouped = {name: [] for name in ("train", "validation", "test")}
+        for document, split_name in zip(documents, preassigned):
+            grouped[split_name].append(document)
+        if any(not grouped[name] for name in grouped):
+            raise ValueError("article-level preassignment must populate train, validation and test")
+        return grouped
     shuffled = list(documents)
     random.Random(seed).shuffle(shuffled)
     n = len(shuffled)
@@ -388,6 +398,7 @@ def build_dataset(input_dir, source_manifest, output_dir, *, stride=1024,
                 "raw_sha256": doc["raw_sha256"], "bytes": len(doc["bytes"]),
                 "title": doc["provenance"]["title"],
                 "dataset_revision": doc["provenance"].get("dataset_revision", ""),
+                "preassigned_split": doc["provenance"].get("preassigned_split", ""),
                 "source_item_count": int(doc["provenance"].get("source_item_count", doc["provenance"].get("article_count", 0)) or 0),
                 "source_item_hashes": json.loads(doc["provenance"].get("source_item_hashes", doc["provenance"].get("article_title_hashes", "[]")) or "[]"),
                 "source_item_titles": json.loads(doc["provenance"].get("source_item_titles", doc["provenance"].get("article_titles", "[]")) or "[]"),
