@@ -52,21 +52,21 @@ def test_full_target_run_requires_explicit_confirmation():
     assert 'CONFIRM_FULL_TRAINING" == "true"' in workflow_text
     assert 'MODE="profile"' in workflow_text
 
-def test_long_training_submission_is_detached_and_collect_mode_is_guarded():
+def test_long_training_submission_waits_and_collect_mode_is_guarded():
     workflow_text = (ROOT / ".github" / "workflows" / "kaggle-runner.yml").read_text(encoding="utf-8")
     workflow = yaml.safe_load(workflow_text)
     steps = workflow["jobs"]["run"]["steps"]
     by_name = {step["name"]: step for step in steps}
 
     assert "          - collect" in workflow_text
-    assert "KAGGLE_TIMEOUT=43200" in workflow_text
+    assert "KAGGLE_TIMEOUT=18000" in workflow_text
     assert "objective_matrix_results[.]zip" in workflow_text
     assert "matrix_manifest[.]json" in workflow_text
     assert by_name["Wait for Kaggle completion"]["if"] == (
-        "env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'objective_matrix' && env.SELECTED_MODE != 'collect'"
+        "env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'collect'"
     )
     assert by_name["Download compact evaluation report only"]["if"] == (
-        "always() && env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'objective_matrix'"
+        "always() && env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'collect'"
     )
     assert by_name["Verify Kaggle run completed before collecting"]["if"] == (
         "env.SELECTED_MODE == 'collect'"
@@ -74,6 +74,9 @@ def test_long_training_submission_is_detached_and_collect_mode_is_guarded():
     assert "refusing to collect partial outputs" in by_name[
         "Verify Kaggle run completed before collecting"
     ]["run"]
+    assert by_name["Upload experiment outputs"]["if"] == (
+        "always() && env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'collect'"
+    )
 
 
 
@@ -156,8 +159,9 @@ def test_run34_procedural_runner_has_queue_and_execution_budget():
         step for step in steps
         if step["name"] == "Wait for Kaggle completion"
     )
-    assert "MAX_POLLS=$((KAGGLE_TIMEOUT / 60 + 60))" in wait_step["run"]
-    assert workflow["jobs"]["run"]["timeout-minutes"] == 300
+    assert "MAX_POLLS=$((KAGGLE_TIMEOUT / 60 + QUEUE_GRACE_MINUTES))" in wait_step["run"]
+    assert "QUEUE_GRACE_MINUTES=15" in wait_step["run"]
+    assert workflow["jobs"]["run"]["timeout-minutes"] == 360
     assert "best_validation[.]json" in workflow_text
 
 
@@ -193,9 +197,7 @@ def test_objective_matrix_mode_is_explicitly_approval_gated_and_pinned_to_run35(
     inputs = events["workflow_dispatch"]["inputs"]
     assert "objective_matrix" in inputs["mode"]["options"]
     assert inputs["confirm_experiment"]["default"] is False
-    assert set(inputs["objective_condition"]["options"]) == {
-        "negative_set_mass", "negative_set_log_odds", "log_probability_margin"
-    }
+    assert "objective_condition" not in inputs
     assert "Objective matrix execution is approval-gated" in workflow_text
     assert "INPUT_PROCEDURAL_CONFIG=\"configs/run35_state32_data_scale_gpu.yaml\"" in workflow_text
 
@@ -205,8 +207,9 @@ def test_objective_matrix_mode_is_explicitly_approval_gated_and_pinned_to_run35(
         for cell in notebook["cells"]
         if cell.get("cell_type") == "code"
     )
-    assert "OBJECTIVE_CONDITION = 'LOCAL_OBJECTIVE_CONDITION'" in code
+    assert "OBJECTIVE_CONDITION" not in code
     assert "CONFIRM_EXPERIMENT = False" in code
     assert "tools/run_procedural_objective_matrix.py" in code
     assert "objective_matrix_results.zip" in code
     assert "'--confirm_experiment'" in code
+    assert "'--objectives', 'negative_set_mass,negative_set_log_odds,log_probability_margin'" in code

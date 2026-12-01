@@ -31,20 +31,11 @@ on:
         type: boolean
         required: true
         default: false
-      objective_condition:
-        description: "Objective condition to run across seeds 1337, 2027, and 3037"
-        type: choice
-        required: true
-        default: negative_set_log_odds
-        options:
-          - negative_set_mass
-          - negative_set_log_odds
-          - log_probability_margin
       source_branch:
-        description: "Branch to check out for the experiment source (manual runs default to the diagnostics branch)"
+        description: "Branch to check out for the experiment source (defaults to main)"
         type: string
         required: false
-        default: research/negative-constraint-objective-matrix
+        default: main
       procedural_config:
         description: "Config for a bounded procedural diagnostic; only used when mode=procedural"
         type: choice
@@ -99,7 +90,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 360
     env:
       INPUT_SOURCE_BRANCH: ${{ inputs.source_branch || '' }}
       INPUT_PROCEDURAL_CONFIG: ${{ inputs.procedural_config || 'configs/run34_procedural_agc_gpu.yaml' }}
@@ -108,7 +99,6 @@ jobs:
       RESEARCH_DATASET_ID: ${{ inputs.research_dataset_id || '' }}
       CONFIRM_FULL_TRAINING: ${{ inputs.confirm_full_training || 'false' }}
       CONFIRM_EXPERIMENT: ${{ inputs.confirm_experiment || 'false' }}
-      INPUT_OBJECTIVE_CONDITION: ${{ inputs.objective_condition || 'negative_set_log_odds' }}
     steps:
       - name: Check out NOL
         uses: actions/checkout@v4
@@ -261,8 +251,8 @@ jobs:
               ;;
             objective_matrix)
               [[ "$CONFIRM_EXPERIMENT" == "true" ]] || { echo "Objective matrix execution is approval-gated; set confirm_experiment=true."; exit 1; }
-              # Three 6,000-step seeds for one objective; submit detached, then collect after Kaggle completes.
-              KAGGLE_TIMEOUT=43200
+              # Nine 6,000-step runs, sequential on one Kaggle GPU; capped below the 6-hour Actions limit.
+              KAGGLE_TIMEOUT=18000
               ;;
             contextual)
               # Run #33 uses a separate rule-hidden data pipeline and trainer.
@@ -302,7 +292,6 @@ jobs:
           found_source_sha = False
           found_procedural_config = False
           found_contextual_config = False
-          found_objective_condition = False
           found_confirm_experiment = False
           for cell in notebook["cells"]:
               if cell.get("cell_type") != "code":
@@ -330,13 +319,6 @@ jobs:
                       1,
                   )
                   found_contextual_config = True
-              if "OBJECTIVE_CONDITION = 'LOCAL_OBJECTIVE_CONDITION'" in joined:
-                  joined = joined.replace(
-                      "OBJECTIVE_CONDITION = 'LOCAL_OBJECTIVE_CONDITION'",
-                      f"OBJECTIVE_CONDITION = '{os.environ['INPUT_OBJECTIVE_CONDITION']}'",
-                      1,
-                  )
-                  found_objective_condition = True
               if "CONFIRM_EXPERIMENT = False" in joined:
                   joined = joined.replace(
                       "CONFIRM_EXPERIMENT = False",
@@ -356,8 +338,6 @@ jobs:
               raise RuntimeError("Could not locate procedural config placeholder in Kaggle notebook.")
           if not found_contextual_config:
               raise RuntimeError("Could not locate contextual config placeholder in Kaggle notebook.")
-          if not found_objective_condition:
-              raise RuntimeError("Could not locate objective condition placeholder in Kaggle notebook.")
           if not found_confirm_experiment:
               raise RuntimeError("Could not locate objective experiment confirmation placeholder in Kaggle notebook.")
           with open(path, "w", encoding="utf-8") as f:
@@ -400,12 +380,14 @@ jobs:
           kaggle kernels push -p kaggle-kernel --timeout "$KAGGLE_TIMEOUT"
 
       - name: Wait for Kaggle completion
-        if: env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'objective_matrix' && env.SELECTED_MODE != 'collect'
+        if: env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'collect'
         shell: bash
         run: |
           set -euo pipefail
           KERNEL_ID="${KAGGLE_USERNAME,,}/nol-100-runner"
-          MAX_POLLS=$((KAGGLE_TIMEOUT / 60 + 60))
+          QUEUE_GRACE_MINUTES=60
+          if [[ "$SELECTED_MODE" == "objective_matrix" ]]; then QUEUE_GRACE_MINUTES=15; fi
+          MAX_POLLS=$((KAGGLE_TIMEOUT / 60 + QUEUE_GRACE_MINUTES))
           for attempt in $(seq 1 "$MAX_POLLS"); do
             STATUS="$(kaggle kernels status "$KERNEL_ID" 2>&1 || true)"
             echo "Kaggle status check $attempt: $STATUS"
@@ -435,7 +417,7 @@ jobs:
           fi
 
       - name: Download compact evaluation report only
-        if: always() && env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'objective_matrix'
+        if: always() && env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'collect'
         continue-on-error: true
         shell: bash
         run: |
@@ -457,7 +439,7 @@ jobs:
           PY
 
       - name: Upload experiment outputs
-        if: always() && env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'objective_matrix'
+        if: always() && env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'collect'
         uses: actions/upload-artifact@v4
         with:
           name: nol-kaggle-${{ github.run_id }}
