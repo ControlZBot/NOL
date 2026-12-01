@@ -67,9 +67,10 @@ def article_payload(row: dict, min_article_bytes: int = 256) -> tuple[bytes, str
 def import_wikimedia_english(output_dir: str | Path, *, target_bytes: int = 1_073_741_824,
                               shard_bytes: int = 32 * 1024 * 1024,
                               min_article_bytes: int = 256,
-                              max_articles: int | None = None):
-    if target_bytes < 1 or shard_bytes < 1 or min_article_bytes < 1:
-        raise ValueError("target_bytes, shard_bytes and min_article_bytes must be positive")
+                              max_articles: int | None = None,
+                              min_shards: int = 30):
+    if target_bytes < 1 or shard_bytes < 1 or min_article_bytes < 1 or min_shards < 1:
+        raise ValueError("target_bytes, shard_bytes, min_article_bytes and min_shards must be positive")
     try:
         from datasets import load_dataset
     except ImportError as exc:
@@ -156,8 +157,10 @@ def import_wikimedia_english(output_dir: str | Path, *, target_bytes: int = 1_07
         raise RuntimeError(
             f"stream ended at {total_bytes:,} bytes, below requested {target_bytes:,}-byte target"
         )
-    if len(source_rows) < 30:
-        raise RuntimeError(f"only {len(source_rows)} source shards produced; at least 30 are required")
+    if len(source_rows) < min_shards:
+        raise RuntimeError(
+            f"only {len(source_rows)} source shards produced; at least {min_shards} are required"
+        )
     fields = list(source_rows[0])
     with (output_dir / "sources.csv").open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=fields)
