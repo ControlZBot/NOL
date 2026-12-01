@@ -22,6 +22,14 @@ DATASET_URL = f"https://huggingface.co/datasets/{DATASET}/tree/{REVISION}/{CONFI
 LICENSE_NAME = "Creative Commons Attribution-ShareAlike 3.0; GNU Free Documentation License"
 
 
+def article_split(identity_hash: str) -> str:
+    """Assign an article to a stable 80/10/10 split before shard packing."""
+    if len(identity_hash) != 64 or any(ch not in "0123456789abcdef" for ch in identity_hash.lower()):
+        raise ValueError("article identity must be a SHA-256 hex digest")
+    bucket = int(identity_hash[:8], 16) % 10
+    return "train" if bucket < 8 else ("validation" if bucket == 8 else "test")
+
+
 def article_identity(title: str, url: str) -> tuple[str, str, str]:
     title = str(title).strip()
     if not title:
@@ -80,11 +88,6 @@ def import_wikimedia_english(output_dir: str | Path, *, target_bytes: int = 1_07
     }
     total_bytes = 0
     articles_seen = 0
-
-    def article_split(identity_hash: str) -> str:
-        # Assign each article independently of shard order and packaging.
-        bucket = int(identity_hash[:8], 16) % 10
-        return "train" if bucket < 8 else ("validation" if bucket == 8 else "test")
 
     def flush_shard(split_name: str):
         state = shard_state[split_name]
