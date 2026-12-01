@@ -89,3 +89,43 @@ def test_wikimedia_article_identity_rejects_non_wikipedia_hosts():
     ):
         _, url, _ = article_identity("Example", hostile_url)
         assert url == "https://en.wikipedia.org/wiki/Example"
+
+
+
+def test_article_split_is_deterministic_and_independent_of_shard_order():
+    from tools.import_wikimedia_wikipedia import article_split
+    digests = [__import__("hashlib").sha256(f"article-{i}".encode()).hexdigest() for i in range(1000)]
+    first = {digest: article_split(digest) for digest in digests}
+    second = {digest: article_split(digest) for digest in reversed(digests)}
+    assert first == second
+    assert set(first.values()) == {"train", "validation", "test"}
+    assert sum(value == "train" for value in first.values()) > 700
+    assert sum(value == "validation" for value in first.values()) > 50
+    assert sum(value == "test" for value in first.values()) > 50
+
+
+def test_wikimedia_shards_never_mix_preassigned_article_splits(tmp_path, monkeypatch):
+    import csv
+    import sys
+    from types import SimpleNamespace
+    from tools.import_wikimedia_wikipedia import import_wikimedia_english, article_split
+    rows = [
+        {"id": str(i), "title": f"Article {i}", "url": "",
+         "text": f"Body for article {i}. " + ("Distinct English text and content. " * 20)}
+        for i in range(120)
+    ]
+    monkeypatch.setitem(sys.modules, "datasets", SimpleNamespace(load_dataset=lambda *a, **k: iter(rows)))
+    report = import_wikimedia_english(
+        tmp_path / "corpus", target_bytes=1, shard_bytes=1024, min_article_bytes=64,
+    )
+    with (tmp_path / "corpus" / "sources.csv").open(encoding="utf-8", newline="") as handle:
+        sources = list(csv.DictReader(handle))
+    assert sources
+    for source in sources:
+        assert source["preassigned_split"] in {"train", "validation", "test"}
+        hashes = __import__("json").loads(source["source_item_hashes"])
+        assert hashes
+        assert all(article_split(digest) == source["preassigned_split"] for digest in hashes)
+    with (tmp_path / "corpus" / "article_attribution.csv").open(encoding="utf-8", newline="") as handle:
+        ledger = list(csv.DictReader(handle))
+    assert all(row["assigned_split"] == article_split(row["article_title_sha256"]) for row in ledger)
