@@ -255,6 +255,7 @@ jobs:
               KAGGLE_TIMEOUT=43200
               ;;
             tpu_train)
+              [[ "$CONFIRM_FULL_TRAINING" == "true" ]] || { echo "TPU training is approval-gated; set confirm_full_training=true."; exit 1; }
               # Conservative 8h30m Kaggle session budget; reserve time for checkpoint/export.
               KAGGLE_TIMEOUT=30600
               ;;
