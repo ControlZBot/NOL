@@ -35,7 +35,7 @@ on:
         description: "Branch to check out for the experiment source (manual runs default to the diagnostics branch)"
         type: string
         required: false
-        default: research/negative-constraint-objective-matrix
+        default: main
       procedural_config:
         description: "Config for a bounded procedural diagnostic; only used when mode=procedural"
         type: choice
