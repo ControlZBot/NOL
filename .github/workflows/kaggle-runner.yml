@@ -32,7 +32,7 @@ on:
         required: true
         default: false
       source_branch:
-        description: "Branch to check out for the experiment source (manual runs default to the diagnostics branch)"
+        description: "Branch to check out for the experiment source (defaults to main)"
         type: string
         required: false
         default: main
@@ -439,7 +439,7 @@ jobs:
           PY
 
       - name: Upload experiment outputs
-        if: always() && env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'objective_matrix'
+        if: always() && env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'collect'
         uses: actions/upload-artifact@v4
         with:
           name: nol-kaggle-${{ github.run_id }}
