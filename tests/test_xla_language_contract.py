@@ -13,6 +13,7 @@ def test_language_trainer_and_data_modules_compile_without_eager_xla_import():
         "training/xla_language.py",
         "training/language.py",
         "data/language_constraints.py",
+        "data/arithmetic_constraints.py",
         "tools/import_wikitext103.py",
         "tools/import_gutenberg_corpus.py",
         "tools/import_wikimedia_wikipedia.py",
@@ -98,6 +99,11 @@ def test_language_training_mode_is_explicitly_gated_and_detached():
     assert "checkpoint_final[.]pt" in source
     trainer = (ROOT / "training/xla_language.py").read_text(encoding="utf-8")
     assert "logic_prepared_file_sha256" in trainer
+    assert "arithmetic_prepared_file_sha256" in trainer
+    assert "PaddedArithmeticDataset" in trainer
+    assert "BalancedLogicDataset" in trainer
+    assert '"arithmetic_held_out"' in trainer
+    assert "--arithmetic_dir" in trainer
     assert "preflight[.]json" in source
     assert "prepare_wikimedia_english_corpus.ipynb" in source
     prep_wikimedia = json.loads((ROOT / "notebooks/prepare_wikimedia_english_corpus.ipynb").read_text(encoding="utf-8"))
