@@ -162,7 +162,7 @@ def import_wikimedia_english(output_dir: str | Path, *, target_bytes: int = 1_07
         writer.writerows(source_rows)
     with (output_dir / "article_attribution.csv").open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=(
-            "article_title", "article_url", "article_title_sha256", "dataset_revision",
+            "article_title", "article_url", "article_title_sha256", "dataset_revision", "assigned_split",
         ))
         writer.writeheader()
         writer.writerows(attribution_rows)
