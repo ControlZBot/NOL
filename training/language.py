@@ -1,6 +1,7 @@
 """Datasets and evaluator for mixed English/logic negative-only training."""
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from data.arithmetic_constraints import solve as solve_arithmetic
 from objectives.procedural import compute_procedural_objective
 from training.procedural import ProceduralNegativeDataset
 
@@ -261,3 +263,108 @@ def evaluate_language_dataset(model, dataset, batch_size: int, device, objective
         "dominant_top1_fraction": max(counts.values()) / len(top_classes),
         "mean_entropy_within_allowed_set": float(np.mean(legal_entropies)),
     }
+
+
+
+class PaddedArithmeticDataset(Dataset):
+    """Oracle-verified arithmetic/comparison tasks using strict negative labels."""
+
+    def __init__(self, data_dir: str | Path, split: str, sequence_bytes: int = 1024):
+        root = Path(data_dir)
+        manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+        if manifest.get("format") != "nol_arithmetic_negative_v1":
+            raise ValueError("unsupported arithmetic dataset format")
+        if split not in {"train", "validation", "test", "held_out_test"}:
+            raise ValueError(f"unknown arithmetic split: {split}")
+        summary = manifest["splits"][split]
+        self.sequence_bytes = int(sequence_bytes)
+        self.tokens = np.load(root / f"tokens_{split}.npy", mmap_mode="r")
+        self.ids = np.load(root / f"negative_class_ids_{split}.npy", mmap_mode="r")
+        self.mask = np.load(root / f"negative_id_mask_{split}.npy", mmap_mode="r")
+        if self.sequence_bytes < self.tokens.shape[1]:
+            raise ValueError("language sequence length is shorter than arithmetic contexts")
+        if self.tokens.ndim != 2 or self.tokens.dtype != np.uint16:
+            raise ValueError("invalid arithmetic token array")
+        if self.ids.shape != (len(self.tokens), 1, 255) or self.ids.dtype != np.uint16:
+            raise ValueError("invalid arithmetic negative-ID array")
+        if self.mask.shape != self.ids.shape or self.mask.dtype != np.bool_:
+            raise ValueError("invalid arithmetic negative-mask array")
+        if len(self.tokens) != int(summary["samples"]):
+            raise ValueError("arithmetic sample count does not match manifest")
+        metadata_path = root / f"constraints_{split}.jsonl"
+        evaluator_path = root / f"evaluator_{split}.jsonl"
+        expected_files = {
+            f"tokens_{split}.npy", f"negative_class_ids_{split}.npy",
+            f"negative_id_mask_{split}.npy", metadata_path.name, evaluator_path.name,
+        }
+        hashes = manifest.get("prepared_file_sha256", {})
+        if not expected_files.issubset(hashes):
+            raise ValueError("arithmetic manifest is missing integrity hashes")
+        for filename in expected_files:
+            digest = hashlib.sha256((root / filename).read_bytes()).hexdigest()
+            if digest != hashes[filename]:
+                raise ValueError(f"arithmetic integrity hash mismatch: {filename}")
+        records = [
+            json.loads(line) for line in metadata_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        evaluator = [
+            json.loads(line) for line in evaluator_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        if len(records) != len(self.tokens) or len(evaluator) != len(records):
+            raise ValueError("arithmetic metadata/evaluator row count mismatch")
+        self.context_hashes = set()
+        for index, (record, answer_row) in enumerate(zip(records, evaluator)):
+            if record.get("split") != split or record.get("task_id") != answer_row.get("task_id"):
+                raise ValueError(f"arithmetic task identity mismatch in {split} row {index}")
+            if "answer" in record or "target_byte" in record or "observed_byte" in record:
+                raise ValueError("positive arithmetic answers must remain evaluator-only")
+            operation, a, b = record.get("operation"), record.get("a"), record.get("b")
+            answer = solve_arithmetic(operation, a, b)
+            if answer_row.get("answer") != answer:
+                raise ValueError(f"arithmetic evaluator answer mismatch in {split} row {index}")
+            context = f"TYPE=ARITH;OP={operation};A={a:02d};B={b:02d};OUT=".encode("ascii")
+            if self.tokens[index, 0] != 256 or self.tokens[index, 1:].astype(np.uint8).tobytes() != context:
+                raise ValueError(f"arithmetic context/token mismatch in {split} row {index}")
+            digest = hashlib.sha256(context).hexdigest()
+            if digest in self.context_hashes:
+                raise ValueError(f"duplicate arithmetic context in {split}")
+            self.context_hashes.add(digest)
+            actual = sorted(int(value) for value in self.ids[index, 0][self.mask[index, 0]])
+            expected = sorted(set(range(256)) - {ord(answer[0])})
+            if actual != expected or len(actual) != 255:
+                raise ValueError(f"arithmetic negative labels are not oracle-complete in {split} row {index}")
+            if sorted(int(value) for value in record.get("forbidden_next_byte_ids", [])) != expected:
+                raise ValueError(f"arithmetic metadata labels mismatch in {split} row {index}")
+        self.split = split
+
+    def __len__(self):
+        return len(self.tokens)
+
+    def __getitem__(self, index):
+        context = torch.from_numpy(np.array(self.tokens[index, 1:], dtype=np.int64))
+        padded = torch.full((self.sequence_bytes,), ord(" "), dtype=torch.long)
+        padded[0] = 256
+        padded[-context.numel():] = context
+        ids = torch.from_numpy(np.array(self.ids[index], dtype=np.int64))
+        mask = torch.from_numpy(np.array(self.mask[index], dtype=np.bool_))
+        return padded, ids, mask
+
+
+class BalancedLogicDataset(Dataset):
+    """Cycle task families evenly so the larger arithmetic set cannot dominate."""
+
+    def __init__(self, datasets):
+        self.datasets = tuple(datasets)
+        if len(self.datasets) < 2 or any(len(dataset) < 1 for dataset in self.datasets):
+            raise ValueError("balanced logic mixture requires at least two non-empty datasets")
+        self.groups = max(len(dataset) for dataset in self.datasets)
+
+    def __len__(self):
+        return self.groups * len(self.datasets)
+
+    def __getitem__(self, index):
+        family = index % len(self.datasets)
+        row = (index // len(self.datasets)) % len(self.datasets[family])
+        return self.datasets[family][row]
