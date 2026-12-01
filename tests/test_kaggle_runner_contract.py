@@ -50,6 +50,8 @@ def test_full_target_run_requires_explicit_confirmation():
     workflow_text = (ROOT / ".github" / "workflows" / "kaggle-runner.yml").read_text(encoding="utf-8")
     assert "confirm_full_training" in workflow_text
     assert 'CONFIRM_FULL_TRAINING" == "true"' in workflow_text
+    assert 'TPU training is approval-gated; set confirm_full_training=true.' in workflow_text
+    assert 'language_train requires research_dataset_id' in workflow_text
     assert 'MODE="profile"' in workflow_text
 
 def test_long_training_submission_is_detached_and_collect_mode_is_guarded():
