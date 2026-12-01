@@ -74,6 +74,9 @@ def test_long_training_submission_waits_and_collect_mode_is_guarded():
     assert "refusing to collect partial outputs" in by_name[
         "Verify Kaggle run completed before collecting"
     ]["run"]
+    assert by_name["Upload experiment outputs"]["if"] == (
+        "always() && env.SELECTED_MODE != 'train' && env.SELECTED_MODE != 'collect'"
+    )
 
 
 
@@ -204,7 +207,7 @@ def test_objective_matrix_mode_is_explicitly_approval_gated_and_pinned_to_run35(
         for cell in notebook["cells"]
         if cell.get("cell_type") == "code"
     )
-    assert "OBJECTIVE_CONDITION = 'all'" in code
+    assert "OBJECTIVE_CONDITION" not in code
     assert "CONFIRM_EXPERIMENT = False" in code
     assert "tools/run_procedural_objective_matrix.py" in code
     assert "objective_matrix_results.zip" in code
